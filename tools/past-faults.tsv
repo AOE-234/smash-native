@@ -1,0 +1,108 @@
+# Past faults and what guards each: number (runs/4-past-bugs.md)	test, as the gate names it	words in that test (a check's own message, or what it says the case is)	what went wrong
+2	t_inbetween	a menu of %d pieces that stands still	menus drew pieces at the wrong place between two steps
+3	t_inbetween	the fighter select sliding open	sliding menus fell apart
+4	t_link_latch_cb --smash	late step repeats the true picture without dropping one	an empty refresh when the game was late
+5	t_present_rescue --smash	the next step was latched	a press showed later at 120 than at 60
+8	t_inbetween	a figure that walks and bends its arm	hands tore while running
+9	t_fn_bake	threads asked before the first had its answer	a rare crash at launch
+11	t_inbetween	a club held a little askew	crowns and clubs off their bone
+12	t_inbetween	a hand on an arm that is squeezed	parts of a squeezed figure beside it
+17	controllers	START: macOS's Bluetooth question holds full screen up	the first start waited for ever for macOS's question
+18	controllers	EDGE A: Joy-Cons that were player 1 go away: no old presses reach the game	old presses came back
+19	controllers	EDGE B: a help page is open: Joy-Con presses do not reach the game behind it	input reached the game behind an open page
+20	controllers	EDGE C: the keyboard still plays as player 1 while Joy-Cons are player 1	the keyboard was dead beside Joy-Cons
+21	t_hid	a pair that comes back right one first is player 2 again	a returning pair lost its player
+22	t_pad_hid	PAD_HID_SWITCH_WIRED); h.buttons = 1u << 2; CHECK(pad_hid_buttons(&h) == DM_BTN_A)	a HORIPAD by USB had its buttons in the wrong order
+23	controllers	Home on controllers read as plain HID: held, it opens the quit prompt, B closes it	some controllers could not answer "Quit?"
+24	t_swkbd_osk	key %d is not reached from key %d	typing a name needed a keyboard
+26	t_switch2	a right one alone, sideways: X is in A's place	a lone right Joy-Con had other buttons at the quit question
+27	t_swkbd_osk	stuck %d: over after 2 s, the answer kept	a stuck button kept everybody out
+28	t_host_dialog	Quit takes going there and A	the notice of a lost graphics chip could not be answered
+29	t_inbetween	a menu of %d pieces that stands still	menus flickered
+30	t_album	snapshot PNG decodes to 1280x720	Snapshot saved nothing
+31	t_album	every movie is refused before it starts, whatever its size	Convert to Video crashed
+35	t_inbetween	behind a lens: 	Games & More flickered
+36	t_inbetween	the choice going from word to word	letters jumped to another menu item
+38	t_inbetween	the clock	the clock's last digits slid over one another
+39	t_inbetween	a wing out of nothing	wings lost their joints
+40	t_inbetween	figures set down, far from where they were made	carried things stayed behind
+41	t_inbetween	figures set down, nearer	a still hand moved
+42	t_inbetween	the unused words at the head hold what they held	the smallest things moved at half the rate
+43	t_inbetween	a hand on an arm that is squeezed	a shin changed its length
+44	t_inbetween	two tiles that slide in and brake	fighters' tiles swapped places as they slid in
+45	t_inbetween	a hidden figure whose body comes first	a hidden figure showed at a quarter of its size
+46	t_inbetween	g_hidden[0] = 0.01f	what hangs on a bone without size flew off
+47	t_inbetween	a thing in a hand, a part of that thing, and hair on a bone	hair and held things off their place
+49	t_link_latch	two refreshes ahead (the game shown directly): it may not	pictures too late on the Dell
+50	t_link_latch	a MacBook's own screen: it may with two as with three	the MacBook's own screen a refresh slower
+51	t_inbetween	not the scene it should be	a figure was moved in freed memory
+52	t_inbetween plain	CROWD, THINGS	a search of 8 to 15 ms in one step
+53	t_home_quit	still down after 2 s: the game has the controllers again	a stuck button after the quit question
+54	t_ctrl_prompt	the minimum in and no controller left to join: done	the player screen could not be left
+57	t_pad_switch2_apple	Bluetooth is there: the scan starts	Bluetooth off left buttons held
+58	t_pad_switch2_apple	2000 advertisements of other devices: none comes to the main thread	a neighbour's devices cost time
+60	t_jc1	Rumble on its way out: one report waits at most, the newest	old rumble came late
+61	t_pad_gip_mac	A read that fails (a stall, static on the cable): the pipe is cleared and the pad goes on	a wired Xbox pad died at one failed read
+62	t_fs	front end notified once	a save that failed was not told
+63	t_native_app	every file read ahead is closed again	some 180 files stayed open after the start
+65	t_pctl	twelve threads that ask first at once	DLC missing for one of two threads
+67	t_shmap_warm	held finished pipelines are not rotated at the watermark	finished pipelines were let go
+68	t_present_alloc	every repeat shows its own picture	a repeated picture used memory in use
+69	t_sparse_tiles	a look waits for an upload slot without the sparse textures' lock	two threads waited for each other
+74	t_vbuf	unaligned stream reads deferred update	torn models: the copy of an uneven vertex buffer kept too long
+75	t_ubp_running	ub_padded shows the update of an earlier pass of the submission	old values in a drawing
+76	t_img_pool	the atomic sinks of a 1D array and a texture buffer are two	one stand-in for two uses
+78	t_movie_avc	what VideoToolbox answers to a sample without a picture	a red line in Joker's film
+79	t_front_present	auto fullscreen external -> non-opaque	slow motion on the Dell
+80	t_present_rescue	%d Hz screen, %d ticks/s, halfway %d, slow %d	wrong speed on screens under 120 Hz
+82	controllers	quitting behind the open guide with a button held	Home and quit behind the open guide: 15 s of waiting
+84	t_pad_hid_mac	leaves it in place when none has it	a callback was not taken back
+85	t_motion_pro_mac	IOHIDDeviceRegisterInputReportCallback test_callback	the same in Joy-Cons and motion
+86	t_pad_pro	left-only calibration before first 0x30 report	a stick pinned to its corner
+87	t_pad_hid_mac	a queue per Joy-Con passed	input, rumble and lights held up the game
+88	t_lifecycle	every controller answers	an unsafe stop of rumble at exit
+89	t_link_drain	LINK_LATCH_KEEP latched frames in a row end the backoff	8 ms later for the rest of the match after one late step
+91	t_pad_switch2_apple	Sync held: it plays, under its own name	the GameCube controller did not play
+92	t_pad_switch2_apple	bonded, its light on, one command at a time	a press did not bring it back
+93	t_pad_switch2_apple	commands on the command channel	keep-alive mixed with commands
+94	t_system_event	the thread sleeps again after a change	the sound thread kept a core busy
+95	t_lifecycle	a controller that does not answer	a controller buzzed on after the app ended
+96	t_pad_hid_mac	pro_early_answers	no rumble when calibration came early
+97	t_pad_switch2_apple	no ghost keeps a player	a ghost player
+98	t_pad_hid_mac	quickly out of the grip passed	a Joy-Con put back in the grip stayed dead
+99	t_pad_switch2_apple	and its buttons arrive	a joined pair lost its seat
+100	t_pad_switch2_apple	Bluetooth not used: nothing to ask	macOS asked five times a second
+101	t_audio_device	test_sink_thread_refused	the silent stand-in never ran
+102	t_fs	the next mount clears it	a half copy of the save's work folder was left
+104	t_present_snap suspend_full	suspend drained dropped tickets and reopened graphics	a hang when minimized
+105	t_final_refused	finished pipelines only	a crash when macOS refuses the graphics
+106	t_latency	600 pictures: 600 on target, 0 one refresh late	missed pictures counted that were none
+107	t_latency	a time refused gives no handling, least of all 0.0, and is counted	an impossible handling time
+108	t_present_queue repeat	return with no new picture never repeats the old one	an old picture came back
+109	t_crash_alarm	ended by the alarm	a crash report hung
+110	t_hid	player 2's controller joins: the right one is alone on No3	half of a split pair became a pair
+111	t_native_app	and leaves no Progress behind, so that the next start copies it	a first start without the progress
+112	t_final_refused	the log says once that only finished pipelines are used	a line missing in the log
+114	t_pad_switch2_apple	Bluetooth is busy as the app ends: the packet still goes	a Switch 2 controller buzzed on
+117	t_fs	a save waits without end	a full disk lost the save
+118	t_save_sync_metadata	the next start keeps it again	the start copy had no save in it
+119	t_ctrl_guide	as printed on them	wrong button names for PS4, PS3 and Xbox 360
+120	t_cmd_memory	one upload with strides fits 256 bytes without the out-of-memory callback	a crash on opening Adventure (from before our start, no number in the list)
+121	t_cmd_memory	none torn	a rare crash as a battle starts (from before our start)
+122	t_time	upgrading a dmhost-steady-01 save does not report a user clock change	the Spirit Board filled up at every visit (from before our start)
+123	t_audio_device	macOS has no sound output to give as the game opens its own	Smash closed at the start without a sound output
+124	t_pad_switch2_apple	the second half of a pair joins: no stick moves	a Joy-Con 2 that joined turned a page of the guide
+125	t_switch2_usb	Reassign Players: no player, no light	waiting Switch 2 controllers showed player 1's light (by cable; over Bluetooth they still do, until a real one was tried without)
+126	t_haptics_apple	A stop that fails once on a pad that is still there is sent again by itself	a buzz without end on a Stadia controller
+127	t_haptics_apple	cannot open its own at that moment. It does not take the other one's	two identical controllers had each other's rumble
+128	t_pctl	aoc: a folder that cannot be opened: none, and a red line	missing DLC fighters and no word in the log
+129	t_stand_ins	asked for, %ld of them the thick lines'	a switch made each start look for 22,196 shaders that the app does not carry
+130	t_fs_orders	what lies in the save's place is not what was put there last	a save that waited wrote the game's changes onto another save put in its place
+131	t_fs_orders	is lost: it lay in the save's place, and Smash had neither read nor published it	a save put in place right before the swap was deleted
+132	t_fs_orders	the start copy %s is not whole	an empty copy of the save at the start, when the folder was moved away at that moment
+133	t_fs_orders	is lost: it lay in the save's place, and Smash had neither read nor published it	a leftover that could not be looked at was read as the save
+134	t_fs_orders	the game reads parts of two saves: %s	a save linked to an exFAT disk was mixed with another put in its place there while Smash waited for room
+135	t_fs_orders	that somebody had put at Progress%s is gone	a start deleted whatever lay beside the save under a name that Smash uses itself
+136	t_fs_orders	the folder that somebody put in the work folder's place was touched	a folder put in the work folder's place while Smash ran was cleared, or published as the save
+137	t_fs_orders	the folder that somebody put in an old start copy's place is gone	an old start copy was deleted without a second look after its renaming
+138	t_native_app	a note with a line of a log in it stays	a personal note with one pasted line of a log was taken for a log and replaced

@@ -1,0 +1,18 @@
+# The Python packages that the tools run with (.venv, Python 3.14.7), as `uv pip freeze` names them. Behind each: the first 16 digits of the SHA-256 of its RECORD, the list that holds the sum of
+# each of its installed files. Compare: uv pip freeze --python .venv, and shasum -a 256 .venv/lib/python3*/site-packages/<name>-*.dist-info/RECORD
+# (capstone calls itself 5.0.7: that is the library inside the package 5.0.9)
+blessed==1.53.0  # 3c7d2ad010b3ae8f
+capstone==5.0.9  # 2e98a59910f8051e
+enlighten==1.14.1  # 945bf759430c2473
+fonttools==4.69.1  # 2cef01c077b3f8fc
+jinxed==2.1.1  # 12f07890f6410c8f
+lz4==4.4.5  # c8c794b9f90ae3c1
+nsz==5.0.0  # 7d3aa29171fbc7c7
+numpy==2.5.5  # 0bed4c51bcf4c850
+pillow==13.0.0  # 6032f216e595d275
+prefixed==0.9.0  # e60a2da9dced9c98
+pycryptodome==4.8.0  # b5fd9c7f7464fbf7
+scipy==1.18.1  # e2bfab2a68718ba7
+wcwidth==0.9.6  # 2d5ada62528a9fbf
+zbic==1.0.1.post1  # 29f6cc1130a1a053
+zstandard==0.26.0  # ee8512f06c584dde

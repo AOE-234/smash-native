@@ -1,0 +1,7 @@
+(version 1)
+(allow default)
+(deny network-outbound (remote ip "*:*"))
+(deny network-inbound (local ip "*:*"))
+(deny network-bind (local ip "*:*"))
+; macOS's graphics compiler is a service of its own: with it out of reach nothing can be compiled
+(deny mach-lookup (global-name-regex #"MTLCompiler") (xpc-service-name-regex #"MTLCompiler"))

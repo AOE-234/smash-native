@@ -1,0 +1,30 @@
+# What the game names and nobody in dm/host answers, and why that is right: <name><tab><reason>. Read by check_calls.py
+_ZN2nn2ec19ShopServiceAccessor14DefaultTimeoutE	a constant, no call
+_ZN2nn2oe27SetTvPowerStateMatchingModeENS0_24TvPowerStateMatchingModeE	a wish for the TV; the applet's stand-in service takes it
+_ZN2nn3hid12GetNpadStateEPNS0_11NpadGcStateERKj	for a GameCube controller, and the game is never told of one
+_ZN2nn3hid25SendVibrationGcErmCommandERKNS0_21VibrationDeviceHandleERKNS0_21VibrationGcErmCommandE	for a GameCube controller, and the game is never told of one
+_ZN2nn3hid30GetActualVibrationGcErmCommandEPNS0_21VibrationGcErmCommandERKNS0_21VibrationDeviceHandleE	for a GameCube controller, and the game is never told of one
+_ZN2nn3hid6NpadId8HandheldE	a constant, no call
+_ZN2nn3web18SetShopJumpEnabledEPNS0_14ShowWebPageArgE	only sets or reads the game's own memory
+_ZN2nn3web35IsMediaPlayerAutoClosedByCompletionERKNS0_18WebPageReturnValueE	only sets or reads the game's own memory
+_ZN2nn4bcat17DeliveryCacheFile4OpenERKNS0_13DirectoryNameERKNS0_8FileNameE	only after MountDeliveryCacheStorage, which always says no (hle_offline.c)
+_ZN2nn4bcat17DeliveryCacheFile4ReadEPmlPvm	only after MountDeliveryCacheStorage, which always says no (hle_offline.c)
+_ZN2nn4bcat17DeliveryCacheFile5CloseEv	only after MountDeliveryCacheStorage, which always says no (hle_offline.c)
+_ZN2nn4bcat21DeliveryCacheProgress6UpdateEv	only during a sync (RequestSyncDeliveryCache)
+_ZN2nn4bcat22DeliveryCacheDirectory4OpenERKNS0_13DirectoryNameE	only after MountDeliveryCacheStorage, which always says no (hle_offline.c)
+_ZN2nn4bcat22DeliveryCacheDirectory4ReadEPiPNS0_27DeliveryCacheDirectoryEntryEi	only after MountDeliveryCacheStorage, which always says no (hle_offline.c)
+_ZN2nn4bcat22DeliveryCacheDirectory5CloseEv	only after MountDeliveryCacheStorage, which always says no (hle_offline.c)
+_ZN2nn4bcat31EnumerateDeliveryCacheDirectoryEPiPNS0_13DirectoryNameEi	only after MountDeliveryCacheStorage, which always says no (hle_offline.c)
+_ZN2nn5album14LoadAlbumImageEPiS1_PmPvmS3_mS3_mRKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album14LoadAlbumImageEPiS1_PvmS2_mRKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album20DeleteExtraMovieFileERKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album20OpenAlbumMovieStreamEPNS0_17MovieStreamHandleERKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album20ReadAlbumMovieStreamEPmPvmNS0_17MovieStreamHandleEl	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album21CloseAlbumMovieStreamENS0_17MovieStreamHandleE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album21GetExtraMovieFileListEPiPNS0_14AlbumFileEntryEi	answered by the stand-in service caps:u / caps:su in hle_sf.c: a list of 0; Smash has a way for that (27 Dec, confirm/1-V-host-tests-1.md)
+_ZN2nn5album23GetAlbumFileCreatedTimeERKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album23GetAlbumMovieStreamSizeEPmNS0_17MovieStreamHandleE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album23LoadAlbumThumbnailImageEPiS1_PNS0_18AlbumFileAttributeEPmPvmS5_mS5_mRKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album23LoadAlbumThumbnailImageEPiS1_PNS0_18AlbumFileAttributeEPvmS4_mRKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album23LoadAlbumThumbnailImageEPiS1_PmPvmS3_mS3_mRKNS0_14AlbumFileEntryE	needs an entry from one of the album's lists, which are always empty
+_ZN2nn5album26GetAlbumScreenshotFileListEPiPNS0_14AlbumFileEntryEi	answered by the stand-in service caps:u / caps:su in hle_sf.c: a list of 0; Smash has a way for that (27 Dec, confirm/1-V-host-tests-1.md)
