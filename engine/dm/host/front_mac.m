@@ -637,7 +637,7 @@ static void gcpad_report(GcPad *d, uint64_t state, int what) {
     if (!pad_gc_unread(c)) fresh = pad_last_press(&g_last, who, m | (home ? PAD_LAST_HOME : 0));
     hq_poll_for(home); if (d->gone || hq_blocks_input(g_hq.phase)) return;
     int p = g_merge ? 0 : pad_slot_of(&g_slots, who);
-    if (p < 0 && ((!g_press_to_join && !pad_slot_left(&g_slots,who)) || pad_gc_unread(c))) return;   // a controller read from its HID reports: GameController's controller of it stays unread
+    if (p < 0 && (!g_press_to_join || pad_gc_unread(c))) return;   // a controller read from its HID reports: GameController's controller of it stays unread
     if (p < 0) {   // DM_PAD_PRESS_TO_JOIN=1: it joins at its first button, which the game gets as the pad is given its player (gcpad_join), let go again since or not
         if (!pad_slot_ready(&g_slots, who, m) || (p = pad_join(who, pad_name(c))) < 0) return;
         g_held[p] = c; dm_haptics_apple_controller(p, c); gcpad_join(d, p, m); pad_lights(c, p); dm_motion_attach(c, p); pads_motion_changed(nil);
@@ -702,7 +702,6 @@ static void pro_devices_changed(void) { pads_motion_changed(nil); }
 // Whatever the port, the order of connection or the link (Bluetooth has no port), and for identical pads too: so the players pick their own order. Not with DM_PAD_MERGE
 // A raw HID pad joins this way without the setting too (hidpad_first_press), and then takes its slot as a connecting controller does (pad_slot_take)
 static int pad_join(const void *owner, const char *name) {
-    if (pad_slot_left(&g_slots,owner)) pad_slot_free(&g_slots,owner);
     int p = g_press_to_join ? pad_slot_take_lowest(&g_slots, owner, name) : pad_slot_take(&g_slots, owner, name); char nb[16];
     if (p < 0) { LOG("controller '%s': a button pressed, but all %d players are taken", name, DM_PLAYERS); return -1; }
     npad_name(p, nb, sizeof nb); LOG("controller '%s': a button pressed: player %d (npad %s)", name, p + 1, nb);
@@ -753,7 +752,7 @@ static void pads_changed(GCController *gone) {
     if (gone) { gcpad_close(gcpad_of(gone)); pad_slot_free(&g_slots, (__bridge const void *)gone); }   // one without a player, and any held-until-release entry of it
     for (GCController *c in now) if (c.extendedGamepad && c != gone && pad_slot_of(&g_slots, (__bridge const void *)c) < 0) {
         if (pad_gc_unread(c)) { gcpad_close(gcpad_of(c)); pad_slot_free(&g_slots, (__bridge const void *)c); pad_keep_system_buttons(c); continue; }   // read from IOKit; Home and Capture stay out of macOS's hands
-        if (g_press_to_join || pad_slot_left(&g_slots,(__bridge const void *)c)) {   // a player at its first button (gcpad_report)
+        if (g_press_to_join) {   // a player at its first button (gcpad_report)
             pad_keep_system_buttons(c);
             if (!gcpad_of(c)) {
                 if (c.playerIndex != GCControllerPlayerIndexUnset) pad_lights(c, -1);
@@ -858,7 +857,7 @@ static void (^g_sync_hold)(void);   // main thread: syncs minimize/focus-pause h
 // (a Keychron Link, 3434:d030, GitHub issue #1657), and nothing in its descriptor tells it from a pad at rest. So a raw HID pad is a player from its first button press, not
 // from its connection, with or without DM_PAD_PRESS_TO_JOIN: a device that never presses takes no player from a real controller. An identical pad (twin) is a model
 // GameController lists, so it is a player at its connection unless the setting is on
-static int hidpad_first_press(const hid_pad *d) { return !g_merge && (g_press_to_join || pad_slot_left(&g_slots,d) || (!d->twin && !d->virtual_hid)); }
+static int hidpad_first_press(const hid_pad *d) { return !g_merge && (g_press_to_join || (!d->twin && !d->virtual_hid)); }
 // Whether it is a controller as far as anyone can tell: every count of the controllers there are goes by this (hands). At rest it may be such a receiver, and then nobody is there
 static int hidpad_there(const hid_pad *d) { return d->twin || d->pressed || pad_slot_of(&g_slots, d) >= 0; }
 static int hidpad_player(const hid_pad *d) { return g_merge ? 0 : pad_slot_of(&g_slots, d); }
@@ -922,7 +921,7 @@ static void gippad_read(gip_pad *d) {
     if (hq_blocks_input(g_hq.phase)) return;
     int p = g_merge ? 0 : pad_slot_of(&g_slots, d);
     if (p < 0) {   // DM_PAD_PRESS_TO_JOIN=1: joins at its first button
-        if ((!g_press_to_join && !pad_slot_left(&g_slots,d)) || !pad_slot_ready(&g_slots, d, d->st.buttons) || (p = pad_join(d, d->name)) < 0) { dm_gip_lights(d, -1); return; }
+        if (!g_press_to_join || !pad_slot_ready(&g_slots, d, d->st.buttons) || (p = pad_join(d, d->name)) < 0) { dm_gip_lights(d, -1); return; }
         gippad_rumble_to(d, p);
     }
     dm_gip_lights(d, p);
@@ -983,7 +982,7 @@ static void s2pad_read(s2_pad *d) {
     uint64_t m; int32_t s[4]; if (!s2_pad_input(&d->st, &m, s)) return;
     uint64_t eff = pad_map_apply(&g_padmap, m);   // unassigned GL / GR stay a no-op for press-to-join and DM_PAD_MERGE rumble
     if (p < 0) {   // DM_PAD_PRESS_TO_JOIN=1: joins at its first button
-        if ((!g_press_to_join && !pad_slot_left(&g_slots,d)) || !pad_slot_ready(&g_slots, d, eff) || (p = pad_join(d, d->name)) < 0) return;
+        if (!g_press_to_join || !pad_slot_ready(&g_slots, d, eff) || (p = pad_join(d, d->name)) < 0) return;
         dm_haptics_apple_set_sink(p, dm_switch2_rumble);   // its rumble goes to the controller itself, not to a Core Haptics engine
     }
     if (cp_poll()) return;   // the controller applet's prompt has the controllers
@@ -1292,9 +1291,8 @@ int front_ctrl_support(int min, int max) {
 enum { UI_NONE, UI_KEYBOARD, UI_DIALOG, UI_GUIDE };
 static int g_ui, g_ui_stopped, g_ui_pads;   // the box; stopped by a prompt at the last step; controllers were on then (they are off while the window is not in front)
 static swkbd_osk g_osk; static host_dialog g_dlg; static ctrl_guide g_guide;
-static const void *g_name_owner;
 static void guide_radio(int on);
-static void guide_actions(void), guide_name_step(double now), guide_name_draw(void), guide_end(void), guide_click(int item);
+static void guide_click(int item);
 static void (^g_ui_answer)(void);           // hands the answer over and wakes the game's thread: called once
 static void ui_show(void);                  // draws the box as it is now
 static void ui_look(int first);             // whose buttons it names
@@ -1336,9 +1334,6 @@ static void ui_after(void) {
     if (!g_ui) return;
     if (g_ui == UI_GUIDE) guide_radio(ui_open() && !g_guide.sweep);
     if (ui_open()) { ui_show(); return; }
-    // The guide no longer samples individual controllers in CG_SETTLE. Drop
-    // its keyboard now so the next tick can settle the guide and release input.
-    if (g_ui == UI_GUIDE && g_name_owner) guide_end();
     int over = g_ui == UI_KEYBOARD ? g_osk.phase == OSK_IDLE : g_ui == UI_GUIDE ? g_guide.phase == CG_IDLE : g_dlg.phase == HD_IDLE;
     void (^answer)(void) = g_ui_answer; g_ui_answer = nil;
     if (over) { if (g_ui == UI_GUIDE) dm_pad_wait_release(); g_ui = UI_NONE; dm_input_hold_by(DM_HOLD_FRONT, 0); pads_match_sync(); }
@@ -1346,7 +1341,7 @@ static void ui_after(void) {
     if (answer) answer();
     if (over) guide_gone();
 }
-static void ui_mask(uint64_t b, const int32_t a[4]) { if (!ui_open()) return; if (g_ui == UI_KEYBOARD || g_name_owner) osk_mask(&g_osk, b, a); else if (g_ui == UI_GUIDE) cg_mask(&g_guide, b, a); else hd_mask(&g_dlg, b, a); }
+static void ui_mask(uint64_t b, const int32_t a[4]) { if (!ui_open()) return; if (g_ui == UI_KEYBOARD) osk_mask(&g_osk, b, a); else if (g_ui == UI_GUIDE) cg_mask(&g_guide, b, a); else hd_mask(&g_dlg, b, a); }
 static void ui_rest(void) { uint64_t b; int32_t a[4]; g_ui_pads = 0; if (g_ui) { ui_read(g_ui, &b, a); ui_mask(b, a); } }   // the controllers are off: a hold ends, and an L let go so is no tap. The first step after it masks what is held then
 // The box that says why the game cannot start is there before the controllers are: for a second after each new one nothing counts, and what it holds by then has to be let go first. The press that wakes one is no answer
 static int pads_new(double now) {
@@ -1365,13 +1360,15 @@ static void ui_step(double now, uint64_t b, const int32_t a[4]) {   // b, a: ui_
     int stopped = ui_stopped(), again = (g_ui_stopped && !stopped) || (g_in.pad_on && !g_ui_pads);
     g_ui_stopped = stopped; g_ui_pads = g_in.pad_on;
     if (stopped) return;
+    // A Bluetooth window can take key focus even with background pads on.
+    // Keep discovery alive and mask all held buttons until the next release.
+    if (g_ui==UI_GUIDE && ui_open() && !g_win.isKeyWindow) {
+        ui_mask(b,a); ui_after(); return;
+    }
     if (again && ui_open()) { ui_mask(b, a); return; }
-    if (g_name_owner) guide_name_step(now);
-    else if (g_ui == UI_KEYBOARD) osk_step(&g_osk, now, b, a);
+    if (g_ui == UI_KEYBOARD) osk_step(&g_osk, now, b, a);
     else if (g_ui == UI_GUIDE) {
         cg_step(&g_guide, now, b, a);
-        if (g_guide.ask) { g_guide.ask = 0; pads_reassign(); }
-        else if (g_guide.phase == CG_OPEN && !g_guide.sweep) guide_actions();
     } else hd_step(&g_dlg, now, b, a);
     ui_after();
 }
@@ -1386,9 +1383,10 @@ enum { UI_KEY_RETURN = 36, UI_KEY_TAB = 48, UI_KEY_SPACE = 49, UI_KEY_DELETE = 5
 static void ui_typed(unsigned key, const uint16_t *chars, int n, int again) {
     if (!ui_open() || g_ui_stopped || ui_stopped()) return;
     int enter = key == UI_KEY_RETURN || key == UI_KEY_ENTER;
-    if (again && (enter || key == UI_KEY_ESCAPE || (g_ui != UI_KEYBOARD && !g_name_owner && key == UI_KEY_SPACE))) return;   // closing takes a press of its own
-    if (g_ui == UI_GUIDE && !g_name_owner) {
-        if (enter || key == UI_KEY_SPACE || key == UI_KEY_ESCAPE) cg_close(&g_guide);
+    if (again && (enter || key == UI_KEY_ESCAPE || (g_ui != UI_KEYBOARD && key == UI_KEY_SPACE))) return;   // closing takes a press of its own
+    if (g_ui == UI_GUIDE) {
+        if (key == UI_KEY_ESCAPE && (g_guide.mode || g_guide.page)) cg_back(&g_guide);
+        else if (enter || key == UI_KEY_SPACE || key == UI_KEY_ESCAPE) cg_close(&g_guide);
         else if (key == UI_KEY_LEFT || (key == UI_KEY_TAB && n && chars[0] == 0x19)) cg_turn(&g_guide, -1);   // 0x19: Tab with Shift
         else if (key == UI_KEY_RIGHT || key == UI_KEY_TAB) cg_turn(&g_guide, 1);
     } else if (g_ui == UI_DIALOG) {
@@ -1413,11 +1411,13 @@ static void ui_typed(unsigned key, const uint16_t *chars, int n, int again) {
 }
 // ---- The boxes on the screen
 static BoxScrim *g_ui_view; static NSPanel *g_ui_panel; static NSTimer *g_ui_timer; static uint32_t g_ui_drawn;   // g_ui_panel: the window of its own, once the GPU is lost
+static CADisplayLink *g_guide_link;
+static double g_guide_tick;
 static uint32_t ui_rev(void) { return g_ui == UI_KEYBOARD ? g_osk.rev : g_ui == UI_GUIDE ? g_guide.rev : g_dlg.rev; }
-static void ui_show(void) { if(g_name_owner) { guide_name_draw(); return; } if (g_ui_drawn != ui_rev()) { g_ui_drawn = ui_rev(); [g_ui_view.card changed]; } }
+static void ui_show(void) { if (g_ui_drawn != ui_rev()) { g_ui_drawn = ui_rev(); [g_ui_view.card changed]; } }
 static void ui_hide(int over) {
     if (g_ui_view) { hq_fade(g_ui_view, 0); g_ui_view = nil; }
-    if (over) { [g_ui_timer invalidate]; g_ui_timer = nil; }
+    if (over) { [g_guide_link invalidate]; g_guide_link=nil; [g_ui_timer invalidate]; g_ui_timer = nil; }
 }
 // ---- The controllers connected to this Mac now, by their I/O Registry entries: macOS has these at once, while GameController names a controller only a moment after the app opens. Only looked up: nothing is
 // opened. The USB devices are there for the pads read from USB (pad_gip_mac.h), as PAD_KINDS: what they are is not asked
@@ -1464,34 +1464,58 @@ static int dev_at_open(uint64_t id) { for (int i = 0; id && i < g_at_open_n; i++
 static int pad_was_there(pad_hand h) {
     for (gip_pad *d = g_gippads; d; d = d->next) if (d == h.who) return dev_at_open(d->entry);
     for (hid_pad *d = g_hidpads; d; d = d->next) if (d == h.who) return !hidpad_first_press(d) && dev_at_open(hidpad_entry(d->hid));   // one that joins at its first press: that press is for joining
-    if (!h.gc) return 0;   // Switch 2 controllers connect to this app itself; a Joy-Con joins at its first press
+    if (!h.gc) return 0;   // Switch 2 controllers connect to this app itself; original Joy-Cons identify themselves by reports
     static pad_dev now[128]; int n = pad_devs(now, 128), old = 0;
     for (int i = 0; i < n; i++) if (pad_dev_may_be(now[i].kind, h.kind)) { if (!dev_at_open(now[i].id)) return 0; old = 1; }
     return old;
 }
-// Before a step of the guide: the controllers there are and what each holds, so the first press of one that has just come does not close it (cg_meet)
+// Before a step of the guide: the controllers there are and what each holds, to mask what was already down on arrival (cg_meet)
 static void guide_meet(double now) {
     if (g_ui != UI_GUIDE) return;
+    // One original Joy-Con or a pair owns one slot once a real report has
+    // arrived. The second half updates that slot in jc1_enter/jc1_pad_sync.
+    if(g_guide.phase==CG_OPEN && !g_guide.sweep && !g_merge && !g_press_to_join && g_in.pad_on) {
+        // A decoded controller report distinguishes these from an idle
+        // keyboard receiver that merely advertises a gamepad collection.
+        for(hid_pad *d=g_hidpads;d;d=d->next) {
+            if(hidpad_player(d)>=0 || !(d->full || d->talks || d->ds3_on || d->sc_live))continue;
+            if(pad_slot_take(&g_slots,d,d->name)<0)continue;
+            dm_pad_players(pad_slot_mask(&g_slots)); hidpad_read(d);
+        }
+        for(jc1_pad *d=g_jc1_pads;d;d=d->next) {
+            uint64_t mask; int32_t axes[4];
+            if(jc1pad_player(d)>=0 || !jc1_pad_state(d,&mask,axes))continue;
+            int slot=pad_slot_take(&g_slots,d,d->name); if(slot<0)continue;
+            dm_pad_players(pad_slot_mask(&g_slots)); dm_haptics_apple_set_sink(slot,dm_jc1_rumble);
+            jc1_pad_sync(d); jc1pad_read(d);
+        }
+    }
     static cg_pad pad[CG_MET]; static int n; n = 0;
     hands(^(pad_hand h, int waiting) {
         if(n>=CG_MET)return;
         cg_pad *p=&pad[n++]; *p=(cg_pad){.who=h.who,.waiting=waiting,.kind=h.kind,.player=h.player};
-        p->presses=pad_last_count(&g_last,h.who,&p->held);
+        pad_last_count(&g_last,h.who,&p->held);
         p->taps=pad_last_edges(&g_last,h.who);
         if(!g_guide.looked)p->taps=0;
         if(pad_kind_by_letters(h.kind,dm_pad_letters())) { p->held=dm_face_by_letter(p->held); p->taps=dm_face_by_letter(p->taps); }
+        p->letters=pad_kind_by_letters(h.kind,dm_pad_letters());
         p->before=g_guide.looked && !cg_knows(&g_guide,h.who) && pad_was_there(h);
         dm_pad_peek_axes(h.player-1,p->axes);
         p->lt=h.gc.extendedGamepad.leftTrigger.value; p->rt=h.gc.extendedGamepad.rightTrigger.value;
         if(!h.gc) { p->lt=!!(p->held&DM_BTN_ZL); p->rt=!!(p->held&DM_BTN_ZR); }
     });
+    // Known protocol but no response yet. Keep unverified generic
+    // collections out of the roster and out of the game's device count.
+    for(hid_pad *d=g_hidpads;d && n<CG_MET;d=d->next)
+        if(!hidpad_there(d) && (d->proto || d->steam || d->ds3 || d->st.layout!=PAD_HID_DEFAULT))
+            pad[n++]=(cg_pad){.who=d,.waiting=1,.kind=hand_of_hid(d)};
     g_guide.lost &= ~pad_slot_mask(&g_slots);
-    cg_meet(&g_guide, now, pad, n); if (!g_in.pad_on) cg_top_used(&g_guide);   // what they held as the window was left is not held any more, as far as anyone knows
+    cg_meet(&g_guide, now, pad, n); if (!g_in.pad_on) cg_reset_keys(&g_guide);   // what they held as the window was left is not held any more, as far as anyone knows
 }
 // The guide opens: what is connected and what is held
 static void guide_begin(double now, uint64_t b, const int32_t a[4]) { g_at_open_n = pad_devs(g_at_open, 128); cg_open(&g_guide, b, a); guide_meet(now); }
-// The box's clock, 60 times a second. What is held is read first, and only then is the main thread told of the presses (gcpad_flush): GameController's controllers put theirs in the mailbox before the game has
-// them, so whatever press the box is about to act on, the guide knows by now whose it is, and the first one of a controller that has just come closes nothing. The other way round a press between the two
+// The box's clock, display-synchronized for the guide. What is held is read first, and only then is the main thread told of the presses (gcpad_flush): GameController's controllers put theirs in the mailbox before the game has
+// them, so whatever press the box is about to act on, the guide knows by now whose it is, and a wake press closes nothing. The other way round a press between the two
 // would. Read in any case: presses made for a prompt are not the box's
 static void ui_turn(double now) {
     const int kind = g_ui; uint64_t b = 0; int32_t a[4] = {0}; if (kind) ui_read(kind, &b, a);
@@ -1535,14 +1559,22 @@ static int box_look_changed(const void *owner, const void **who, pad_kind *kind)
 static NSString *box_look_symbol(const void *owner, int b) { return hand_symbols(hand_for(owner))[(NSUInteger)b]; }
 static NSArray *ui_symbols(void) { return hand_symbols(hand_now(NULL)); }
 static const void *g_ui_who; static pad_kind g_ui_kind;
-static void ui_look(int first) {   // the box names the buttons of the controller in hand; looked at 60 times a second, so the first press of another one changes them
+static void ui_look(int first) {   // the box names the buttons of the controller in hand; checked on each turn, so the first press of another one changes them
     if (!g_ui_view) return;
     uint32_t there; pad_hand h = hand_now(&there);
-    if (g_ui == UI_KEYBOARD) osk_labels(&g_osk, pad_swaps_xy(h.kind, dm_pad_letters()));
-    if (g_ui == UI_GUIDE && !g_name_owner) { cg_hands(&g_guide, h.kind, h.player, there, h.there); guide_seats(h.who); }
+    if (g_ui == UI_GUIDE) { cg_hands(&g_guide, h.kind, h.player, there, h.there); guide_seats(h.who); }
     if (!first && h.who == g_ui_who && h.kind == g_ui_kind) return;
     g_ui_who = h.who; g_ui_kind = h.kind; g_ui_view.card.hand = h.kind; g_ui_view.card.symbols = hand_symbols(h); g_ui_view.card.needsDisplay = YES;
 }
+@interface GuideClock : NSObject
+@end
+@implementation GuideClock
+- (void)tick:(CADisplayLink *)link {
+    if(link!=g_guide_link)return;
+    g_guide_tick=CACurrentMediaTime();
+    ui_turn(g_guide_tick);
+}
+@end
 static void ui_put(BoxScrim *v) {   // the box's view over the game, under a quit prompt that is already up, and its clock
     [g_ui_view removeFromSuperview]; memset(g_ui_down, 0, sizeof g_ui_down);
     g_ui_view = v; g_ui_drawn = ui_rev(); ui_look(1);
@@ -1552,7 +1584,18 @@ static void ui_put(BoxScrim *v) {   // the box's view over the game, under a qui
     else [g_win.contentView addSubview:v];
     hq_fade(v, 1);
     if (g_ui_timer) return;
-    g_ui_timer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *t) { (void)t; ui_turn(CACurrentMediaTime()); }];
+    if(g_ui==UI_GUIDE) {
+        g_guide_tick=CACurrentMediaTime();
+        g_guide_link=[g_win displayLinkWithTarget:[GuideClock new] selector:@selector(tick:)];
+        g_guide_link.preferredFrameRateRange=CAFrameRateRangeMake(60,120,120);
+        [g_guide_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    // A hidden window stops its display link. Keep release and focus handling
+    // alive there, including the settle interval after the card disappears.
+    g_ui_timer = [NSTimer timerWithTimeInterval:g_guide_link ? .05 : 1.0/60 repeats:YES block:^(NSTimer *t) {
+        (void)t; double now=CACurrentMediaTime();
+        if(!g_guide_link || now-g_guide_tick>=.05)ui_turn(now);
+    }];
     [NSRunLoop.mainRunLoop addTimer:g_ui_timer forMode:NSRunLoopCommonModes];
 }
 static NSRect ui_bounds(void) { return g_ui_panel ? g_ui_panel.contentView.bounds : g_win.contentView.bounds; }
@@ -1587,19 +1630,22 @@ static int guide_open(int paused) {   // whether it is open now
     if (!guide_can_open()) return 0;
     uint64_t b; int32_t a[4]; ui_take(UI_GUIDE, &b, a);
     guide_begin(CACurrentMediaTime(), b, a); g_guide.custom = g_mapped;
-    if (paused) cg_in_game(&g_guide);
-    if (paused) g_at_open_n = 0;   // GameController has named all there are by now, so one that comes is new, and its first press only says that it is there
+    if (paused) g_at_open_n = 0;   // Already running: mask what a newly arriving controller holds.
     g_guide_paused = paused; if (paused) dm_focus_set(2);
     g_ui_answer = ^{
         LOG("front end: controller guide closed");
         if (g_guide_paused) { g_guide_paused = 0; if ((g_win.isKeyWindow || g_focus_keep) && !hq_blocks_input(g_hq.phase)) dm_focus_set(1); }
     };
-    ui_put(players_view(ui_bounds(), &g_guide, ui_symbols(), dm_pad_letters(), ^(int i) {
-        if (ui_stopped()) return;
-        guide_click(i);
-        ui_after(); }));
-    guide_radio(1);
-    [(GuideCard *)g_ui_view.card opened];
+    // Startup opens this view before [NSApp run]. Drain its temporary
+    // references here, or the launch pool keeps the entire stage until quit.
+    @autoreleasepool {
+        ui_put(players_view(ui_bounds(), &g_guide, ui_symbols(), dm_pad_letters(), ^(int i) {
+            if (ui_stopped()) return;
+            guide_click(i);
+            ui_after(); }));
+        guide_radio(1);
+        [(GuideCard *)g_ui_view.card opened];
+    }
     LOG("front end: controller guide open");
     return 1;
 }
@@ -1616,6 +1662,9 @@ static void pads_gone_look(void) {
     uint32_t gone; char s[96]; const int open = pw_look(&g_watch, CACurrentMediaTime(), pad_slot_mask(&g_slots), n, g_last.last == &g_key_who, g_ui == UI_GUIDE && ui_open(), guide_can_open(), &gone);   // (while it closes nobody is told any more)
     static pad_kind known[DM_PLAYERS];
     hands(^(pad_hand h, int waiting){ if(!waiting && h.player>0 && h.player<=DM_PLAYERS)known[h.player-1]=h.kind; });
+    // When the last pad leaves, pw_look requests the guide instead of a
+    // notification. Its pending bits still identify the missing panels.
+    if(open)gone|=g_watch.due;
     if (gone && guide_can_open() && guide_open(1)) {
         g_guide.lost=gone; memcpy(g_guide.missing,known,sizeof known); g_guide.rev++; return;
     }
@@ -1731,7 +1780,7 @@ static void pads_reassign(void) {
     if (g_kbd_own) pad_slot_take(&g_slots, &g_kbd_owner, "keyboard");
     g_press_to_join = 1;
     for (jc1_pad *d = g_jc1_pads; d; d = d->next) jc1_pad_sync(d);
-    pads_changed(nil); if (g_ui == UI_GUIDE) cg_again(&g_guide);
+    pads_changed(nil);
     LOG("front end: player slots cleared; press a button on each controller to reassign");
 }
 static void pads_gone_look(void);
@@ -2423,6 +2472,7 @@ void front_run(void (*guest)(void)) {
         [nc addObserverForName:NSWindowDidResignKeyNotification object:win queue:nil usingBlock:^(NSNotification *n) {
             (void)n;
             cursor_shown(); display_awake(0);
+            if(g_ui==UI_GUIDE)ui_rest();
             window_left(0, win.miniaturized);
             if (!win.miniaturized && !g_focus_keep) dm_focus_set(2);
             sync_hold(v.pauseOnFocusLoss, NO, win.miniaturized);
@@ -2596,7 +2646,7 @@ static void front_end_told(NSString *title, NSString *text) {
             if (told++) return;
             // Whatever was up in the game's window ends: the game's thread goes on, and the controllers are this notice's
             ui_cancel(); hq_close(); g_hq_on = 0; cp_dismiss();
-            if (g_ui == UI_GUIDE) { guide_radio(0); guide_end(); }
+            if (g_ui == UI_GUIDE) { guide_radio(0); }
             ui_hide(1); g_ui_dead = 1; g_ui = UI_NONE; guide_gone();   // what waited behind the controller guide goes on without an answer
             input_sync(1, 0);
             notice_panel(title, text, @"Quit");

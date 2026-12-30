@@ -1,4 +1,4 @@
-"""Does this program ask for the pipelines that are finished?  tools/check_numbers.py <Smash.app> -> exit code 1 when one number differs, 2 when it could not be asked
+"""Does this program ask for the pipelines that are finished?  tools/check_numbers.py <app> -> exit code 1 when one number differs, 2 when it could not be asked
 
 Every finished pipeline is kept under a number worked out from what is drawn. A program that works it out another way finds none of them: things are missing, or Smash does not start. So the app's own
 program says its numbers (DM_PSO_PREBUILD=export: main.c answers and ends, before the game, a window, a sound or a controller), and they are compared with the lists beside the app's archives.
@@ -32,7 +32,7 @@ def finished(folder: Path) -> list[int]:
 def asked(app: Path, own: Path) -> tuple[list[int], str]:
     env = {"PATH": "/usr/bin:/bin", "HOME": str(own), "TMPDIR": str(own), "DM_ROOT": str(own), "DM_SAVE": str(own / "save"), "DM_ALBUM_DIR": str(own / "pictures"), "DM_READ_AHEAD": "0", "DM_LOG_HERE": "1",
            "DM_PSO_PREBUILD": "export", "DM_PSO_PREBUILD_OUT": str(own / "out"), "DM_PSO_PREBUILD_DEPTH": "zero", "DM_PSO_WIDE": LINES, "DM_NVN_ROP_F16": "1"}
-    r = subprocess.run([str(app / "Contents/MacOS" / app.stem)], env=env, cwd=own, capture_output=True, text=True, errors="replace", timeout=300, check=False)
+    r = subprocess.run([str(app / "Contents/MacOS/Smash")], env=env, cwd=own, capture_output=True, text=True, errors="replace", timeout=300, check=False)
     said = r.stdout + r.stderr
     file = own / "out/prewarm_export.json"
     if r.returncode or not file.is_file():

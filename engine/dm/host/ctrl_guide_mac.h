@@ -1,33 +1,19 @@
-// The controller guide (ctrl_guide.h) as a view over the game's: studio pictures of the real controllers (ctrl_art_mac.h) on a calm dark page, with a few words beside each. At the top the pages' tabs between
-// the buttons that turn them, then the title; on the first page a seat for every controller there is and how each kind connects, in a column that opens its page when it is clicked; on the others three steps
-// on the left, under them how it is held or what else to know, and large on the right the controller with what each button does; at the bottom, on every page in the same place, how to turn the page and Start Playing.
-// It speaks of controllers only: the Mac's keys work (front_mac.m ui_typed) but are neither shown nor said. No words are under 20 points of a 720-high view nor under 7 to 1 in contrast, no step says more than six.
-// The 20 points are those of a 1280 x 720 window, the size all of it is laid out for: a card of GV_W x GV_H, scaled as a whole, so it looks the same in every window, nothing is ever cut and the outer 5 %
-// stay free. A larger window has larger words, a smaller one smaller words: always the largest the card can have there (BoxScrim place).
-// VoiceOver reads the whole page as one text and has every tab, column and button as an element it can press; a new page and a controller that comes or goes are said aloud (changed).
-// tests/t_osk_view_mac.m draws every page without a game; with `log` set each text, line and picture is noted there, and the test looks for words that overlap, are cut or leave their panel, for lines that
-// cross, and whether each line and ring is on the button it is about.
+// The five help pages. The lineup, Controls and Connect share their accessibility actions.
 #pragma once
-#import "ctrl_art_mac.h"
+#import "ctrl_stage_mac.h"
 
-enum { GV_BACK = CG_PAGES, GV_NEXT, GV_PLAY, GV_ITEMS, GV_CARD = 100 };   // itemAt: a page (its tab, or the column that opens it on the first page), then the two that turn the page and Start Playing. GV_CARD + n: the first page's column n, as an element for VoiceOver
+enum { GV_BACK = CG_PAGES, GV_NEXT, GV_PLAY, GV_DONE, GV_ITEMS, GV_CARD = 100 };
 // Where things are, in the card's own points. The tabs, the title and the foot are the same on every page, and what is between them begins and ends at the same heights: nothing jumps as the page turns
-enum { GV_W = 1152, GV_H = 640, GV_PAD = 28, GV_TAB_Y = 34, GV_TITLE = 66, GV_TOP = 124, GV_END = 562, GV_FOOT = 574, GV_FOOT_H = 54, GV_RADIUS = 18, GV_SEAT_H = 132,
-    GV_WAYS_TOP = 272, GV_LEFT_W = 720, GV_RIGHT_X = 764, GV_RIGHT_W = 360, GV_BAR = 42, GV_STEPS_W = 560, GV_STEPS_H = 238, GV_LOW_TOP = 376, GV_HERO_X = 604, GV_HERO_W = 520 };
-_Static_assert(GV_RIGHT_X + GV_RIGHT_W == GV_W - GV_PAD && GV_HERO_X + GV_HERO_W == GV_W - GV_PAD && GV_TOP + GV_STEPS_H < GV_LOW_TOP && GV_TOP + GV_SEAT_H < GV_WAYS_TOP && GV_END < GV_FOOT, "every panel is apart from the next and ends where the page does");
-static const CGFloat gv_tab[CG_PAGES] = {158, 309, 460, 619, 776, 946}, gv_column[CG_WAYS] = {118, 298, 478, 658, 854, 1034};   // the middle of each tab, and of each of the first page's columns
-enum { GT_BODY, GT_STRONG, GT_QUIET, GT_NAME, GT_HEAD, GT_STEP, GT_LOOKS };   // how words look: what to do; names of things; what is only there to be known; a controller in its seat; over the large controller; a step's number
+enum { GV_W = 1152, GV_H = 640, GV_PAD = 28, GV_TAB_Y = 34, GV_TITLE = 66, GV_TOP = 124, GV_END = 562, GV_FOOT = 574, GV_FOOT_H = 54, GV_RADIUS = 18, GV_STEPS_W = 560, GV_STEPS_H = 238, GV_LOW_TOP = 376, GV_HERO_X = 604, GV_HERO_W = 520 };
+static const CGFloat gv_tab[CG_PAGES]={0,193,377,567,753,938};
+enum { GT_BODY, GT_STRONG, GT_QUIET, GT_HEAD, GT_STEP, GT_LOOKS };   // how words look: what to do; names of things; what is only there to be known; over the large controller; a step's number
 #define GV_BACKDROP ART_HEX(0x0B0D10)   // the window behind the page
-#define GV_SURFACE ART_HEX(0x101318)    // the page, and dark words and numbers' plates
-#define GV_EMPTY ART_HEX(0x171A1F)      // a free seat
+#define GV_SURFACE ART_HEX(0x101318)    // the page and dark words
 #define GV_PANEL ART_HEX(0x1B1E24)
-#define GV_SEAT ART_HEX(0x25282E)       // a seat someone is in
 #define GV_FIRST ART_HEX(0xF5F6F8)      // words, from the brightest
 #define GV_SECOND ART_HEX(0xC3C9D2)
 #define GV_THIRD ART_HEX(0xB1BAC6)
 #define BOX_LETTER 31    // a letter in macOS's circle is then as large as one of 20 points
-// Smash's colors of the eight players: a short bar at the top of a seat, and the border of the one used last
-static NSColor *guide_player(int p) { static const int c[CG_PLAYERS] = {0xFF5A52, 0x4D9BFF, 0xFFD23F, 0x4FD06B, 0xFF9142, 0x3FD6E8, 0xFF8AC4, 0xB58CFF}; return ART_HEX(c[(p < 1 ? 0 : p - 1) % CG_PLAYERS]); }
 @interface GuideBackdrop : NSView @end   // one flat color over the whole window, so nothing of the game shows beside the page
 @implementation GuideBackdrop
 - (NSView *)hitTest:(NSPoint)p { (void)p; return nil; }
@@ -41,8 +27,7 @@ static NSColor *guide_player(int p) { static const int c[CG_PLAYERS] = {0xFF5A52
 @end
 // What VoiceOver can press or read on the card: item -1 the page as a text, else itemAt's, or GV_CARD + n. It asks the card, so it is always as the card is drawn
 @interface GuideSpot : NSAccessibilityElement { @public __weak GuideCard *card; int item; } @end
-@interface GuideCard () { NSArray<GuideSpot *> *spots; int said_page, said_player, said_n; uint32_t said_mine; pad_kind said_hand; cg_seat said_seats[CG_SEATS]; }
-- (int)isMine:(int)n;
+@interface GuideCard () { NSArray<GuideSpot *> *spots; int said_page, said_n; cg_seat said_seats[CG_SEATS]; }
 - (NSString *)spotLabel:(int)i;
 - (NSRect)spotRect:(int)i;
 - (NSString *)spoken;
@@ -57,25 +42,26 @@ static NSColor *guide_player(int p) { static const int c[CG_PLAYERS] = {0xFF5A52
 - (NSAccessibilitySubrole)accessibilitySubrole { return item >= 0 && item < CG_PAGES ? NSAccessibilityTabButtonSubrole : nil; }
 - (NSString *)accessibilityLabel { return [card spotLabel:item]; }
 - (id)accessibilityValue { return item < 0 ? card.spoken : item < CG_PAGES ? @(self.accessibilitySelected) : nil; }
-- (BOOL)isAccessibilitySelected { GuideCard *c = card; return c && c->g && item >= 0 && (item < CG_PAGES ? c->g->page == item : item >= GV_CARD && item < GV_CARD+CG_WAYS && [c isMine:item - GV_CARD]); }
+- (BOOL)isAccessibilitySelected {
+    GuideCard *c=card;
+    return c && c->g && ((item>0 && item<CG_PAGES && c->g->page==item) ||
+        (item>=GV_CARD && item<GV_CARD+CG_WAYS && c->g->mode==CG_CONNECT && c->g->radio.focus==item-GV_CARD));
+}
 - (NSRect)accessibilityFrame { GuideCard *c = card; return c.window ? NSAccessibilityFrameInView(c, [c spotRect:item]) : NSZeroRect; }
-- (BOOL)accessibilityPerformPress { GuideCard *c = card; if (item < 0 || !c.picked) return NO; c.picked(item >= GV_CARD && item < GV_CARD + CG_WAYS && c->g->mode!=CG_CONNECT ? cg_ways[item - GV_CARD].page : item); return YES; }
+- (BOOL)accessibilityPerformPress { GuideCard *c = card; if (item < 0 || !c.picked) return NO; c.picked(item); return YES; }
 @end
 @implementation GuideCard
 - (NSSize)sizeAt:(CGFloat)k in:(NSSize)room { (void)room; return NSMakeSize(GV_W * k, GV_H * k); }
 // ---- Where things are, in the card's own points
 - (NSRect)place:(int)i {
+    if (i == GV_DONE) return NSMakeRect(571,GV_FOOT,190,GV_FOOT_H);
     if (i == GV_PLAY) return NSMakeRect(GV_W - GV_PAD - 312, GV_FOOT, 312, GV_FOOT_H);
     CGFloat w = i >= CG_PAGES ? 64 : [self wide:@(cg_pages[i].tab) look:GT_STRONG] + 40, x = i == GV_BACK ? 56 : i == GV_NEXT ? GV_W - 56 : gv_tab[i]; return NSMakeRect(x - w / 2, GV_TAB_Y - 19, w, 38);
 }
-- (NSRect)card:(int)n { CGFloat w = 180; return NSMakeRect(gv_column[n] - w / 2, GV_WAYS_TOP + 38, w, GV_END - GV_BAR - GV_WAYS_TOP - 38); }   // column n of the first page
-- (NSRect)seat:(int)c of:(int)n { return n == 4 ? NSMakeRect(GV_PAD + 278 * c, GV_TOP, 262, GV_SEAT_H) : NSMakeRect(GV_PAD + 138 * c, GV_TOP, 130, GV_SEAT_H); }
 - (NSRect)scaled:(NSRect)r { CGFloat k = self.k; return NSMakeRect(r.origin.x * k, r.origin.y * k, r.size.width * k, r.size.height * k); }
 - (NSRect)itemRect:(int)i { return [self scaled:[self place:i]]; }
-- (NSRect)cardRect:(int)n { return [self scaled:[self card:n]]; }
 - (int)itemAt:(NSPoint)p {
-    for (int i = 0; i < GV_ITEMS; i++) if (NSPointInRect(p, [self itemRect:i])) return i;
-    if (g->page == CG_START) for (int i = 0; i < CG_WAYS; i++) if (NSPointInRect(p, [self cardRect:i])) return cg_ways[i].page;
+    for (int i=1;i<GV_ITEMS;i++)if(NSPointInRect(p,[self itemRect:i]))return i;
     return -1;
 }
 // ---- Who is there
@@ -84,17 +70,15 @@ static NSColor *guide_player(int p) { static const int c[CG_PLAYERS] = {0xFF5A52
     if (g->hand != PAD_KEYBOARD) return g->hand; const cg_seat *best = NULL;
     for (int i = 0; i < g->nseats; i++) { const cg_seat *s = &g->seats[i]; if (!best || (s->player && (!best->player || s->player < best->player))) best = s; } return best ? best->kind : PAD_KEYBOARD;
 }
-- (int)isMine:(int)n { return g->hand != PAD_KEYBOARD && g->player > 0 && cg_way_of(g->hand) == n; }   // the first page's column n is about the one used last
-- (NSString *)title { char s[64]; return @(g->page != CG_START ? cg_pages[g->page].title : cg_title(g, s, sizeof s)); }
-- (NSString *)note { char s[64]; return @(g->page == CG_START ? cg_note(g, s, sizeof s) : ""); }
+- (NSString *)title { return @(cg_pages[g->page].title); }
 - (pad_kind)shown {   // the controller a page's large picture is of: the one in hand when the page is about it
-    static const pad_kind usual[CG_PAGES] = {PAD_PRO, PAD_JOYCON_R, PAD_PRO2, PAD_PRO, PAD_XBOX, PAD_PLAYSTATION}; pad_kind k = self.lead; return g->page == CG_START || cg_page_of(k) != g->page ? usual[g->page] : k;
+    static const pad_kind usual[CG_PAGES] = {PAD_PRO, PAD_JOYCON_R, PAD_PRO2, PAD_PRO, PAD_XBOX, PAD_PLAYSTATION}; pad_kind k = self.lead; return cg_page_of(k) != g->page ? usual[g->page] : k;
 }
 - (NSString *)heading:(pad_kind)k {   // over the controls. A player with other buttons than the game's own is told whose these are
-    int c = g->custom; return pad_kind_sideways(k) ? (c ? @"Default controls, sideways" : @"One Joy-Con, sideways") : c ? @"Default controls" : @"Smash controls";
+    return pad_kind_sideways(k)?@"Sideways controls":@"Default controls";
 }
 // ---- What VoiceOver reads
-// A left Joy-Con held sideways: its buttons have only arrows on them, which point another way as it is held, so they go by where they are in the hands, as To start playing has them
+// A left Joy-Con held sideways: its buttons have only arrows on them, which point another way as it is held, so they go by where they are in the hands, as on the diagram
 - (NSString *)playsLeft:(pad_kind)k {
     return [NSString stringWithFormat:@" The right button attacks. The bottom button performs a special move. The left and top buttons jump. SL grabs, SR shields, %s pauses. In menus, the right button chooses and the bottom button goes back.", pad_spoken(k, self.letters, PG_PLUS)];
 }
@@ -118,66 +102,73 @@ static NSColor *guide_player(int p) { static const int c[CG_PLAYERS] = {0xFF5A52
     return s;
 }
 - (NSString *)turns {
-    int L = self.letters; pad_kind k = self.lead; NSString *air = g->air ? [NSString stringWithFormat:@" %s.", cg_no_air[g->air - 1]] : @""; if (k == PAD_KEYBOARD) return g->air ? air : [NSString stringWithFormat:@" %s.", cg_foot_none];
-    NSString *more = cg_can_again(g) ? [NSString stringWithFormat:@" To reassign players, hold %s for a second.", pad_spoken(k, L, PG_X)] : @"";
-    return [[air stringByAppendingString:more] stringByAppendingFormat:@" %s, tap %s or %s. To start playing, press %s.", g->page == CG_START ? "For full steps and controls" : "To turn the page", pad_spoken(k, L, PG_L), pad_spoken(k, L, PG_R), pad_spoken(k, L, PG_PLUS)];
+    pad_kind k=self.lead;
+    if(k==PAD_KEYBOARD)return @"";
+    return [NSString stringWithFormat:@" Tap %s or %s for other controllers. Press %s to go back. Press %s to play.",
+        pad_spoken(k,self.letters,PG_L),pad_spoken(k,self.letters,PG_R),pad_spoken(k,self.letters,PG_B),
+        pad_spoken(k,self.letters,PG_A)];
 }
-- (NSString *)seated {   // everyone there is, one after the other
-    NSMutableString *s = [NSMutableString string]; int full = cg_joined(g) >= CG_PLAYERS;
-    for (int i = 0; i < g->nseats; i++) { cg_seat e = g->seats[i]; if (e.player) [s appendFormat:@" Player %d: %s.", e.player, cg_name_aloud(e.kind)]; else [s appendFormat:@" %s: %s.", cg_name_aloud(e.kind), full ? "waiting" : "press any button to join"]; }
-    if (g->merged && g->nseats > 1) [s appendString:@" All of them play as player 1."]; return s;
-}
-- (NSString *)wayAloud:(int)n { return [NSString stringWithFormat:@"%s%s", cg_ways[n].aloud, cg_way_end[n >= CG_BY_SETTINGS]]; }
-- (NSString *)spoken {   // everything the pictures show, in whole sentences
-    if (!g) return @"";
-    const cg_page *p = &cg_pages[g->page]; NSMutableString *s = [NSMutableString stringWithFormat:@"%@.", self.title];
-    if (g->page == CG_START) {
-        if (self.note.length && !g->merged) [s appendFormat:@" %@.", self.note];
-        [s appendString:self.seated]; if (!cg_can_again(g)) [s appendFormat:@" %s.", cg_usb_words]; for (int i = 0; i < CG_WAYS; i++) [s appendFormat:@" %s: %s%@.", cg_ways[i].name, cg_way_there(g, i) ? "Connected. " : "", [self wayAloud:i]];
-        [s appendString:self.turns]; return s;
-    }
-    for (int i = 0; i < 3 && p->steps[i]; i++) [s appendFormat:@" Step %d. %s", i + 1, p->steps[i]];
-    for (int i = 0; i < 4 && p->rows[i].name; i++) [s appendFormat:@" %s: %@", p->rows[i].name, @(p->rows[i].text)];
-    [s appendFormat:@" %s.", cg_usb_words];
+- (NSString *)spoken {
+    const cg_page *p=&cg_pages[g->page]; NSMutableString *s=[NSMutableString stringWithFormat:@"%@.",self.title];
+    for(int i=0;i<3;i++)[s appendFormat:@" Step %d. %s",i+1,p->steps[i]];
+    for(int i=0;i<4 && p->rows[i].name;i++)[s appendFormat:@" %s: %s",p->rows[i].name,p->rows[i].text];
+    if(g->air)[s appendFormat:@" %s.",cg_no_air[g->air-1]];
     [s appendString:[self plays:self.shown]]; [s appendString:self.turns]; return s;
 }
 - (NSString *)spotLabel:(int)i {
-    if (i < 0) return @"Controller guide"; if (i == GV_BACK) return @"Previous page"; if (i == GV_NEXT) return @"Next page"; if (i == GV_PLAY) return @"Start Playing";
-    if (i < GV_CARD) return [NSString stringWithFormat:@"%s%s", cg_pages[i].tab, g->connected & 1u << i ? ", connected" : ""];
-    int n = i - GV_CARD; return [NSString stringWithFormat:@"%s. %s%@", cg_ways[n].name, cg_way_there(g, n) ? "Connected. " : "", [self wayAloud:n]];
+    if(i<0)return @"Controllers";
+    if(i==GV_BACK)return @"Previous controller";
+    if(i==GV_NEXT)return @"Next controller";
+    if(i==GV_PLAY)return @"PLAY";
+    if(i==GV_DONE)return @"Back";
+    return [NSString stringWithFormat:@"%s%s",cg_pages[i].tab,g->connected&(1u<<i)?", connected":""];
 }
-- (NSRect)spotRect:(int)i { return i < 0 ? [self scaled:NSMakeRect(GV_PAD, GV_TITLE, GV_W - 2 * GV_PAD, GV_END - GV_TITLE)] : i >= GV_CARD ? [self cardRect:i - GV_CARD] : [self itemRect:i]; }
-- (NSArray *)accessibilityChildren {   // in the order one reads: the page, the tabs between the buttons that turn it, its cards, Start Playing
-    if (!g) return @[];
-    if (!spots) { NSMutableArray *a = [NSMutableArray new]; for (int i = -1; i < GV_CARD + CG_WAYS; i++) { if (i >= GV_ITEMS && i < GV_CARD) continue; GuideSpot *e = [GuideSpot new]; e->card = self; e->item = i; [a addObject:e]; } spots = a; }
-    NSMutableArray *a = [NSMutableArray new]; void (^add)(int) = ^(int i) { for (GuideSpot *e in self->spots) if (e->item == i) [a addObject:e]; };
-    add(-1); add(GV_BACK); for (int i = 0; i < CG_PAGES; i++) add(i); add(GV_NEXT); if (g->page == CG_START) for (int i = 0; i < CG_WAYS; i++) add(GV_CARD + i); add(GV_PLAY); return a;
+- (NSRect)spotRect:(int)i {
+    return i<0?[self scaled:NSMakeRect(GV_PAD,GV_TITLE,GV_W-2*GV_PAD,GV_END-GV_TITLE)]:[self itemRect:i];
 }
-- (id)accessibilityHitTest:(NSPoint)p { NSArray<GuideSpot *> *a = self.accessibilityChildren; for (GuideSpot *e in a.reverseObjectEnumerator) if (NSPointInRect(p, e.accessibilityFrame)) return e; return self; }
+- (NSArray *)accessibilityChildren {
+    if(!g)return @[];
+    if(!spots) {
+        NSMutableArray *a=[NSMutableArray new];
+        void (^add)(int)=^(int i){GuideSpot *e=[GuideSpot new]; e->card=self;e->item=i;[a addObject:e];};
+        add(-1); add(GV_BACK); for(int i=1;i<CG_PAGES;i++)add(i); add(GV_NEXT); add(GV_DONE); add(GV_PLAY);
+        spots=a;
+    }
+    return spots;
+}
+- (id)accessibilityHitTest:(NSPoint)p {
+    for(GuideSpot *e in self.accessibilityChildren.reverseObjectEnumerator)if(NSPointInRect(p,e.accessibilityFrame))return e;
+    return self;
+}
 - (void)aloud:(NSString *)s {   // in its turn: what is being read is not cut off
     if (self.say) { self.say(s); return; }
     NSAccessibilityPostNotificationWithUserInfo(self.window ?: (id)NSApp, NSAccessibilityAnnouncementRequestedNotification, @{NSAccessibilityAnnouncementKey: s, NSAccessibilityPriorityKey: @(NSAccessibilityPriorityMedium)});
 }
-- (void)noted { said_page = g->page; said_player = g->player; said_hand = g->hand; said_mine = g->mine; said_n = g->nseats; memcpy(said_seats, g->seats, sizeof said_seats); }
-- (void)opened { [self noted]; [self aloud:[NSString stringWithFormat:@"Controller guide. %@.%@%@", self.title, g->page == CG_START ? self.seated : @"", self.turns]]; }
-static const cg_seat *guide_seat(const cg_seat *s, int n, const void *who) { for (int i = 0; i < n; i++) if (s[i].who == who) return &s[i]; return NULL; }
-- (void)changed {   // every controller that comes, goes, joins or becomes another (two Joy-Con joined), by itself: a second one of a kind as well
-    [super changed]; if (!g) return;
-    NSMutableArray<NSString *> *a = [NSMutableArray new]; int turned = g->page != said_page, named = 0, full = cg_joined(g) >= CG_PLAYERS;
-    for (int i = 0; i < said_n; i++) { cg_seat e = said_seats[i]; if (!guide_seat(g->seats, g->nseats, e.who)) [a addObject:e.player ? [NSString stringWithFormat:@"Player %d: %s disconnected.", e.player, cg_name_aloud(e.kind)] : [NSString stringWithFormat:@"%s disconnected.", cg_name_aloud(e.kind)]]; }
-    for (int i = 0; i < g->nseats; i++) {
-        cg_seat e = g->seats[i]; const cg_seat *was = guide_seat(said_seats, said_n, e.who); if (was && was->kind == e.kind && was->player == e.player) continue;
-        const char *came = was ? "" : " connected", *name = cg_name_aloud(e.kind); named |= e.who == g->used && e.player > 0;
-        [a addObject:e.player ? [NSString stringWithFormat:@"Player %d: %s%s.", e.player, name, came] : [NSString stringWithFormat:@"%s%s. %s", name, came, full ? CG_FULL "." : "Press any button to join."]];
+- (void)noted { said_page=g->page; said_n=g->nseats; memcpy(said_seats,g->seats,sizeof said_seats); }
+- (void)opened { [self noted]; [self aloud:self.spoken]; }
+- (BOOL)announceChanges {
+    NSMutableArray *changes=[NSMutableArray new];
+    for(int pass=0;pass<2;pass++) {
+        const cg_seat *a=pass?g->seats:said_seats,*b=pass?said_seats:g->seats;
+        int na=pass?g->nseats:said_n, nb=pass?said_n:g->nseats;
+        for(int i=0;i<na;i++) {
+            int j=0; while(j<nb && a[i].who!=b[j].who)j++;
+            if(j==nb || (pass && (a[i].kind!=b[j].kind || (!b[j].player && a[i].player))))
+                [changes addObject:[NSString stringWithFormat:pass?@"%s connected.":@"%s disconnected.",cg_name_aloud(a[i].kind)]];
+        }
     }
-    if (!named && g->hand != PAD_KEYBOARD && g->player > 0 && (g->player != said_player || g->hand != said_hand || g->mine != said_mine)) [a addObject:[NSString stringWithFormat:@"%s, player %d.", pad_kind_name(g->hand), g->player]];
-    if (turned) [a addObject:[NSString stringWithFormat:@"%@. Page %d of %d.", self.title, g->page + 1, CG_PAGES]];
-    [self noted]; if (turned) NSAccessibilityPostNotification(self, NSAccessibilityLayoutChangedNotification);
-    if (a.count) [self aloud:[a componentsJoinedByString:@" "]];
+    if(g->page && g->page!=said_page)[changes addObject:[self.title stringByAppendingString:@"."]];
+    [self noted];
+    if(changes.count)[self aloud:[changes componentsJoinedByString:@" "]];
+    return changes.count>0;
+}
+- (void)changed {
+    [super changed];
+    if(g && [self announceChanges])NSAccessibilityPostNotification(self,NSAccessibilityLayoutChangedNotification);
 }
 // ---- Words, lines and pictures, each noted for the test
 - (NSDictionary *)look:(int)l at:(NSTextAlignment)al {
-    static const CGFloat size[GT_LOOKS] = {BOX_SMALL, BOX_SMALL, BOX_SMALL, 22, 26, 22}; NSColor *c = l == GT_BODY || l == GT_STEP ? GV_SECOND : l == GT_QUIET ? GV_THIRD : GV_FIRST; return box_attr(size[l], l == GT_BODY || l == GT_QUIET ? NSFontWeightMedium : NSFontWeightSemibold, c, al, 0);
+    static const CGFloat size[GT_LOOKS] = {BOX_SMALL, BOX_SMALL, BOX_SMALL, 26, 22}; NSColor *c = l == GT_BODY || l == GT_STEP ? GV_SECOND : l == GT_QUIET ? GV_THIRD : GV_FIRST; return box_attr(size[l], l == GT_BODY || l == GT_QUIET ? NSFontWeightMedium : NSFontWeightSemibold, c, al, 0);
 }
 - (CGFloat)wide:(NSString *)s look:(int)l { return ceil([s sizeWithAttributes:[self look:l at:NSTextAlignmentLeft]].width); }
 - (void)note:(NSString *)kind text:(NSString *)s ink:(NSRect)r room:(NSRect)room size:(CGFloat)z { [self.log addObject:@{@"kind": kind, @"text": s, @"ink": @(r), @"room": @(room), @"size": @(z)}]; }
@@ -226,7 +217,7 @@ static NSPoint guide_rim(NSPoint c, CGFloat r, NSPoint to) { CGFloat dx = to.x -
     NSPoint a = NSMakePoint(mid[0], y), c = NSMakePoint(mid[2], y);
     if (page == CG_JOYCON || page == CG_PRO || page == CG_SWITCH2) [self ghost:@"Allow" at:a];
     else { int two = page == CG_PLAYSTATION; if (two) art_icon(@"cable.connector.slash", NSMakePoint(a.x - 28, y), 34, GV_FIRST); art_icon(@"power", NSMakePoint(a.x + 28 * two, y), 38, GV_FIRST); [self seen:NSMakeRect(a.x - 24 - 28 * two, y - 24, 48 + 56 * two, 48) in:r]; }
-    if (page == CG_SWITCH2) { art_icon(@"checkmark", c, 38, GV_FIRST); [self seen:NSMakeRect(c.x - 24, c.y - 24, 48, 48) in:r]; } else if(page==CG_XBOX)[self ghost:@"Connect" at:c]; else { art_icon(@"clock",c,38,GV_FIRST); [self seen:NSMakeRect(c.x-24,c.y-24,48,48) in:r]; }
+    if (page == CG_SWITCH2) { art_icon(@"checkmark", c, 38, GV_FIRST); [self seen:NSMakeRect(c.x - 24, c.y - 24, 48, 48) in:r]; } else { art_icon(@"clock",c,38,GV_FIRST); [self seen:NSMakeRect(c.x-24,c.y-24,48,48) in:r]; }
     NSRect one = NSMakeRect(mid[1] - 116, y - 46, 232, 92), up = NSMakeRect(mid[1] - 116, y - 50, 232, 47), low = NSOffsetRect(up, 0, 53);
     if (page == CG_JOYCON) [self close:ART_J1_RAIL in:one u:0.555 v:0.5 wide:0.355 spot:AT_HOLD room:r];
     else if (page == CG_PRO) [self close:ART_PRO_TOP in:one u:0.47 v:0.46 wide:0.42 spot:AT_HOLD room:r];
@@ -246,11 +237,11 @@ static NSPoint mid_(NSRect r) { return NSMakePoint(NSMidX(r), NSMidY(r)); }
         for (int l = 0; l < 2; l++) [self say:@(cg_modes[m][l + 1]) x:x y:y + 140 + 24 * l at:NSTextAlignmentCenter look:l ? GT_QUIET : GT_BODY room:r.size.width - 24];
     }
 }
-- (void)know {   // the other controllers: a cable instead, the next time, and what else there is
+- (void)know {   // the other controllers: retry, the next time, and what else there is
     NSRect r = NSMakeRect(GV_PAD, GV_LOW_TOP, GV_STEPS_W, GV_END - GV_LOW_TOP); const cg_row *w = cg_pages[g->page].rows; int more = w[2].name != NULL; CGFloat top = r.origin.y + (more ? 28 : 82); [self panel:r];
     for (int i = 0; i < 2; i++) {
         CGFloat x = r.origin.x + 24 + 280 * i; if (i) art_rule(NSMakeRect(x - 24, r.origin.y + 18, 1, more ? 100 : r.size.height - 36));
-        if (!more) { NSPoint c = NSMakePoint(x + (i ? 9 : 14), r.origin.y + 43); if (i) art_bluetooth(c, 30, GV_FIRST); else art_icon(@"cable.connector", c, 24, GV_FIRST); [self seen:NSMakeRect(x, c.y - 16, 28, 32) in:r]; }
+        if (!more) { NSPoint c = NSMakePoint(x + (i ? 9 : 14), r.origin.y + 43); if (i) art_bluetooth(c, 30, GV_FIRST); else art_icon(@"arrow.clockwise", c, 24, GV_FIRST); [self seen:NSMakeRect(x, c.y - 16, 28, 32) in:r]; }
         [self say:@(w[i].name) x:x y:top at:NSTextAlignmentLeft look:GT_STRONG room:240]; NSArray<NSString *> *l = guide_lines(@(w[i].text), [self look:GT_BODY at:NSTextAlignmentLeft], 240); for (NSUInteger n = 0; n < l.count; n++) [self say:l[n] x:x y:top + 29 + 25 * n at:NSTextAlignmentLeft look:GT_BODY room:240];
     }
     if (more) { CGFloat y = r.origin.y + 157; art_rule(NSMakeRect(r.origin.x + 18, r.origin.y + 130, r.size.width - 36, 1)); NSRect n = [self say:@(w[2].name) x:r.origin.x + 24 y:y at:NSTextAlignmentLeft look:GT_STRONG room:0]; [self say:@(w[2].text) x:NSMaxX(n) + 14 y:y at:NSTextAlignmentLeft look:GT_BODY room:0]; }
@@ -307,77 +298,41 @@ static NSString *guide_does(int b) { return b == PG_PLUS ? @"Pause" : b == PG_L 
     if (pad_kind_sideways(k)) [self sideways:r kind:k]; else [self whole:r kind:k]; [self menus:r kind:k];
 }
 // ---- The first page
-- (void)picture:(pad_kind)k in:(NSRect)w {   // one controller in its seat, as it is held; one of an unknown make is a plain sign
-    int n = art_of(k); if (n >= 0) { [self put:art_fit(n, w) in:w]; return; }
-    NSImage *i = box_symbol(@"gamecontroller.fill", w.size.height * 0.60, GV_SECOND); NSPoint o = mid_(w); box_image(i, o); [self seen:NSMakeRect(o.x - i.size.width / 2, o.y - i.size.height / 2, i.size.width, i.size.height) in:w];
-}
-// Everyone there is: four places, or eight narrower ones. A free place has only its number, none when every controller is player 1; who waits has no number yet. The one used last has a border of its player's color
-- (void)seats {
-    int at[CG_PLAYERS], n = cg_places(g, at), wide = n == 4;
-    for (int c = 0; c < n; c++) {
-        NSRect r = [self seat:c of:n]; CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, m = NSMidX(r); int free_ = at[c] < 0; cg_seat s = free_ ? (cg_seat){0} : g->seats[at[c]]; int last = !free_ && s.player && s.who == g->used, waits = !free_ && !s.player;
-        [self.log addObject:@{@"kind": @"seat", @"ink": @(r), @"player": @(free_ ? -1 : s.player), @"used": @(last)}];
-        if (free_) { box_fill(r, 16, GV_EMPTY); if (!g->merged) [self say:[NSString stringWithFormat:@"P%d", c + 1] x:m y:NSMidY(r) at:NSTextAlignmentCenter look:GT_QUIET room:0]; continue; }
-        art_plate(r, 16, GV_SEAT); if (last) art_edge(art_rr(NSInsetRect(r, 0.75, 0.75), 15.25), guide_player(s.player), 1.5); if (!waits) { [guide_player(s.player) setFill]; NSRectFill(NSMakeRect(m - 18, y, 36, 3)); }
-        // Its number, or Join, on a dark plate
-        NSString *num = waits ? @(cg_join_word) : [NSString stringWithFormat:@"P%d", s.player]; NSDictionary *a = box_attr(wide ? 22 : BOX_SMALL, waits ? NSFontWeightSemibold : NSFontWeightBold, waits ? GV_SECOND : NSColor.whiteColor, NSTextAlignmentLeft, 0); NSSize z = [num sizeWithAttributes:a]; CGFloat pw = wide || waits ? 54 : 48;
-        NSRect pill = wide ? NSMakeRect(x + 14, y + 14, pw, 34) : NSMakeRect(m - pw / 2, y + 7, pw, 29); box_fill(pill, pill.size.height / 2, GV_SURFACE); NSPoint o = NSMakePoint(NSMidX(pill) - z.width / 2, NSMidY(pill) - z.height / 2); [num drawAtPoint:o withAttributes:a]; [self note:@"chip" text:num ink:NSMakeRect(o.x, o.y, z.width, z.height) room:pill size:[a[NSFontAttributeName] pointSize]];
-        [self picture:s.kind in:wide ? pad_kind_sideways(s.kind) ? NSMakeRect(x + 78, y + 8, 162, 88) : NSMakeRect(x + 70, y + 8, 178, 88) : NSMakeRect(x + 8, y + 39, 114, waits ? 35 : 57)];
-        if (wide) [self say:waits ? @(cg_wait_words[0][0]) : @(cg_name(s.kind)) x:x + 159 y:y + 112 at:NSTextAlignmentCenter look:waits ? GT_BODY : GT_NAME room:178];
-        else if (waits) for (int l = 0; l < 2; l++) [self say:@(cg_wait_words[1][l]) x:m y:y + 89 + 24 * l at:NSTextAlignmentCenter look:GT_BODY room:w - 12]; else [self say:@(cg_name(s.kind)) x:m y:y + 113 at:NSTextAlignmentCenter look:GT_STRONG room:w - 8];
-    }
-}
-- (void)way:(int)n in:(NSRect)panel {   // one column: its kind, the whole controller, the edge with the button that connects it, and what to do
-    static const int front[CG_WAYS] = {ART_J1_PAIR, ART_PRO, ART_XBOX, ART_SONY, ART_J2_PAIR, ART_PRO2}, edge[CG_WAYS] = {ART_J1_RAIL, ART_PRO_TOP, ART_XBOX_TOP, -1, ART_J2_RAIL, ART_PRO2_TOP}; CGFloat x = gv_column[n]; NSString *name = @(cg_ways[n].name);
-    NSRect r = [self say:name x:x y:324 at:NSTextAlignmentCenter look:GT_STRONG room:130]; if (cg_way_there(g, n)) { NSPoint c = NSMakePoint(NSMaxX(r) + 15, 324); art_icon(@"checkmark", c, 15, NSColor.whiteColor); [self seen:NSMakeRect(c.x - 9, c.y - 9, 18, 18) in:panel]; [self.log addObject:@{@"kind": @"there", @"text": name}]; }
-    [self put:art_fit(front[n], NSMakeRect(x - 73, 340, 146, 60)) in:panel]; NSRect v = NSMakeRect(x - 81, 406, 162, 54);
-    if (edge[n] < 0) [self both:v half:70 wide:0.17 room:panel]; else { art_put p = art_fit(edge[n], v); if ([self put:p in:panel]) [self ring:AT_HOLD of:p]; }
-    for (int i = 0; i < 2; i++) [self say:@(i ? cg_ways[n].where : cg_ways[n].act) x:x y:476 + 24 * i at:NSTextAlignmentCenter look:i ? GT_BODY : GT_STRONG room:176];
-}
-- (void)third {   // on the right of the title: new places for everyone, over a running game, or that a cable needs none of this
-    const CGFloat y = GV_TITLE + 28, x = GV_W - GV_PAD; NSImage *i = cg_can_again(g) ? [self topButton] : nil; if (!i) { [self say:@(cg_usb_words) x:x y:y at:NSTextAlignmentRight look:GT_QUIET room:0]; return; }
-    NSRect w = [self say:@(cg_again_word) x:x y:y at:NSTextAlignmentRight look:GT_STRONG room:0]; NSPoint c = NSMakePoint(w.origin.x - 10 - i.size.width / 2, y); box_image(i, c); [self.log addObject:@{@"kind": @"third", @"ink": @(NSMakeRect(c.x - i.size.width / 2, c.y - i.size.height / 2, i.size.width, i.size.height))}];
-}
-- (NSImage *)topButton { pad_kind k = self.lead; return k == PAD_KEYBOARD ? nil : box_button(g->hand == PAD_KEYBOARD ? @[@"", @"", @(pad_glyph(k, self.letters, PG_X))] : self.symbols, BOX_X, BOX_LETTER, GV_FIRST); }
-- (void)start {
-    [self seats];
-    for (int own = 0; own < 2; own++) {   // the Mac's Bluetooth settings, and by itself
-        NSRect p = own ? NSMakeRect(GV_RIGHT_X, GV_WAYS_TOP, GV_RIGHT_W, GV_END - GV_WAYS_TOP) : NSMakeRect(GV_PAD, GV_WAYS_TOP, GV_LEFT_W, GV_END - GV_WAYS_TOP); [self panel:p]; [self say:@(cg_group[own]) x:p.origin.x + 18 y:294 at:NSTextAlignmentLeft look:GT_QUIET room:0];
-        for (int i = own ? CG_BY_SETTINGS : 0; i < (own ? CG_WAYS : CG_BY_SETTINGS); i++) [self way:i in:p];
-        art_rule(NSMakeRect(p.origin.x + 18, GV_END - GV_BAR, p.size.width - 36, 1)); [self say:@(cg_finish[own]) x:NSMidX(p) y:GV_END - GV_BAR / 2.0 at:NSTextAlignmentCenter look:GT_BODY room:p.size.width - 36];
-    }
-}
 // ---- The card
 - (void)drawRect:(NSRect)dirty {
     (void)dirty; if (!g) return;
-    [self.log removeAllObjects]; int first = g->page == CG_START; pad_kind k = self.lead; [NSGraphicsContext saveGraphicsState]; NSAffineTransform *t = [NSAffineTransform transform]; [t scaleBy:self.k]; [t concat]; box_fill(NSMakeRect(0, 0, GV_W, GV_H), 28, GV_SURFACE);
+    [self.log removeAllObjects]; pad_kind k = self.lead; [NSGraphicsContext saveGraphicsState]; NSAffineTransform *t = [NSAffineTransform transform]; [t scaleBy:self.k]; [t concat]; box_fill(NSMakeRect(0, 0, GV_W, GV_H), 28, GV_SURFACE);
     // The tabs, between the buttons that turn the page
-    for (int i = 0; i < CG_PAGES; i++) {
+    for (int i = 1; i < CG_PAGES; i++) {
         NSRect r = [self place:i]; int on = i == g->page; if (on) box_fill(r, 19, NSColor.whiteColor); NSMutableDictionary *a = [[self look:GT_STRONG at:NSTextAlignmentLeft] mutableCopy]; a[NSForegroundColorAttributeName] = on ? GV_SURFACE : GV_THIRD; [self say:@(cg_pages[i].tab) x:gv_tab[i] y:GV_TAB_Y at:NSTextAlignmentCenter look:GT_STRONG with:a room:r.size.width];
     }
     for (int e = 0; e < 2; e++) { NSRect r = [self place:e ? GV_NEXT : GV_BACK]; [self turner:e ? PG_R : PG_L x:NSMidX(r) mid:GV_TAB_Y centered:1]; }
-    // The title, what there is to add to it, and that a cable needs none of this
-    NSString *title = self.title, *note = self.note; NSDictionary *big = box_attr(40, NSFontWeightBold, GV_FIRST, NSTextAlignmentLeft, 0); NSSize z = [title sizeWithAttributes:big]; NSRect tr = NSMakeRect(GV_PAD, GV_TITLE + 24 - z.height / 2, ceil(z.width), ceil(z.height)); [title drawAtPoint:tr.origin withAttributes:big]; [self note:@"title" text:title ink:tr room:tr size:40];
-    if (note.length) [self say:note x:NSMaxX(tr) + 20 y:GV_TITLE + 28 at:NSTextAlignmentLeft look:GT_BODY room:0]; [self third];
-    if (first) [self start]; else { [self steps]; if (g->page == CG_JOYCON || g->page == CG_SWITCH2) [self modes:g->page == CG_SWITCH2]; else [self know]; [self hero]; }
-    // The foot. One or the other, tapped: nothing like the two that are held together to join or part two Joy-Con
-    CGFloat y = GV_FOOT + GV_FOOT_H / 2.0, at = GV_PAD; if (g->air) { NSImage *i = box_symbol(@"exclamationmark.triangle.fill", 22, ART_AMBER); box_image(i, NSMakePoint(at + i.size.width / 2, y)); [self say:@(cg_no_air[g->air - 1]) x:at + i.size.width + 10 y:y at:NSTextAlignmentLeft look:GT_STRONG room:0]; }
-    else if (k == PAD_KEYBOARD) [self say:@(cg_foot_none) x:at y:y at:NSTextAlignmentLeft look:GT_QUIET room:0];
-    else for (id s in @[@"Tap", @(PG_L), @"or", @(PG_R), @(cg_foot[first])]) at = ([s isKindOfClass:NSNumber.class] ? at + [self turner:[s intValue] x:at mid:y centered:0] : NSMaxX([self say:s x:at y:y at:NSTextAlignmentLeft look:GT_QUIET room:0])) + 9;
-    NSRect play=[self place:GV_PLAY]; box_fill(play,27,NSColor.whiteColor);
-    NSDictionary *pl=box_attr(24,NSFontWeightSemibold,GV_SURFACE,NSTextAlignmentLeft,0);
-    NSString *say=@"Start Playing"; NSSize sz=[say sizeWithAttributes:pl];
-    NSImage *yes=k==PAD_KEYBOARD?nil:box_glyph(@(pad_glyph(k,0,CG_CLOSE(k)==DM_BTN_MINUS?PG_MINUS:PG_PLUS)),BOX_LETTER,GV_SURFACE);
-    CGFloat x=NSMidX(play)-(sz.width+(yes?yes.size.width+16:0))/2;
-    if(yes) { box_image(yes,NSMakePoint(x+yes.size.width/2,y)); x+=yes.size.width+16; }
+    // The help page title
+    NSString *title = self.title; NSDictionary *big = box_attr(40, NSFontWeightBold, GV_FIRST, NSTextAlignmentLeft, 0); NSSize z = [title sizeWithAttributes:big]; NSRect tr = NSMakeRect(GV_PAD, GV_TITLE + 24 - z.height / 2, ceil(z.width), ceil(z.height)); [title drawAtPoint:tr.origin withAttributes:big]; [self note:@"title" text:title ink:tr room:tr size:40];
+    [self steps]; if(g->page==CG_JOYCON || g->page==CG_SWITCH2)[self modes:g->page==CG_SWITCH2]; else [self know]; [self hero];
+    CGFloat y=GV_FOOT+GV_FOOT_H/2.0,at=GV_PAD;
+    for(int i=0;i<2;i++)at+=[self turner:i?PG_R:PG_L x:at mid:y centered:0]+9;
+    [self say:@"Other controllers" x:at y:y at:NSTextAlignmentLeft look:GT_STRONG room:300];
+    NSRect done=[self place:GV_DONE];
+    if(k!=PAD_KEYBOARD)box_image(box_glyph(@(pad_glyph(k,self.letters,PG_B)),BOX_LETTER,GV_FIRST),NSMakePoint(NSMinX(done)+30,y));
+    [self say:@"Back" x:NSMinX(done)+60 y:y at:NSTextAlignmentLeft look:GT_STRONG room:127];
+    NSRect play=[self place:GV_PLAY]; box_fill(play,27,ART_HEX(0xffd328));
+    NSDictionary *pl=box_attr(24,NSFontWeightBold,GV_SURFACE,NSTextAlignmentLeft,0);
+    NSString *say=@"PLAY"; NSSize sz=[say sizeWithAttributes:pl];
+    cg_legend legend={0};
+    for(int i=0;i<g->nseats;i++)if(g->seats[i].player)
+        cg_add_pad(&legend,g->seats[i].kind,self.letters);
+    BOOL yes=csPlayVisible(legend);
+    CGFloat x=NSMidX(play)-(sz.width+(yes?BOX_LETTER+16:0))/2;
+    if(yes) { csPlay(legend,NSMakePoint(x+BOX_LETTER*.5,y),BOX_LETTER); x+=BOX_LETTER+16; }
     [say drawAtPoint:NSMakePoint(x,y-sz.height/2) withAttributes:pl];
-    [self.log addObject:@{@"kind":@"play",@"text":say,@"buttons":@(yes!=nil),@"ink":@(NSMakeRect(x,y-sz.height/2,sz.width,sz.height))}];
+    [self.log addObject:@{@"kind":@"play",@"text":say,@"buttons":@(yes),@"ink":@(NSMakeRect(x,y-sz.height/2,sz.width,sz.height))}];
     [NSGraphicsContext restoreGraphicsState];
 }
 @end
 // Over bounds; g stays the caller's and is drawn as it is. pick: a click on itemAt's item
 static BoxScrim *guide_view(NSRect bounds, const ctrl_guide *g, NSArray *symbols, int letters, void (^pick)(int)) {
     GuideCard *c = [[GuideCard alloc] initWithFrame:NSZeroRect]; c->g = g; c.symbols = symbols; c.letters = letters; c.picked = pick;
-    c.accessibilityElement = YES; c.accessibilityRole = NSAccessibilityGroupRole; c.accessibilityLabel = @"Controller guide";   // what it says is in its children
-    BoxScrim *v = box_scrim(bounds, c, @"Controller guide"); GuideBackdrop *b = [[GuideBackdrop alloc] initWithFrame:v.bounds]; b.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable; [v addSubview:b positioned:NSWindowBelow relativeTo:c]; return v;
+    c.accessibilityElement = YES; c.accessibilityRole = NSAccessibilityGroupRole; c.accessibilityLabel = @"Controllers";   // what it says is in its children
+    BoxScrim *v = box_scrim(bounds, c, @"Controllers"); GuideBackdrop *b = [[GuideBackdrop alloc] initWithFrame:v.bounds]; b.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable; [v addSubview:b positioned:NSWindowBelow relativeTo:c]; return v;
 }

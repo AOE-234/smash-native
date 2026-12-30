@@ -1,5 +1,5 @@
 #!/bin/zsh
-# tools/check_app.sh [--bundle-only | --with-tests | --release | --again=<times>] [app]: whether the finished app may be used (default: app/Smash.app, with the tests; only --release ends with "PASS: every check"). Every check has to pass; one that cannot be made has failed.
+# tools/check_app.sh [--bundle-only | --with-tests | --release | --again=<times>] [app]: whether the finished app may be used (default: the installed bundle in app/, with the tests; only --release ends with "PASS: every check"). Every check has to pass; one that cannot be made has failed.
 #   the bundle (some 15 s, nothing is started or changed): its signature with the hardened runtime and no entitlements, none of the sweep's hook, Apple's libraries only, the engine's program of now with the game's
 #   code of now (tools/check_code.py; made with the patches of now, all 101 modules of it: tools/check_made.py), the shader library (against the build's own one too, tools/same_shaders.py) and the game's files byte for byte, all 99 add-ons, 6 fonts and the starting progress, the controller guide's 15 pictures, all 83 archives with 81,790 finished pipelines, and every pipeline ever recorded in play is in the app's list (tools/gfxlist/check_list.py, no exceptions)
 #   the tests (a minute or so more, side by side, built in a temporary folder with the address and undefined-behaviour checks on, the first finding ends a test): controllers, on-screen keyboard, dialogs, album, errors, the copies of the saves and their locks, movies, key order, the pace on other screens, thirteen of the graphics chip's (without a window), seven more built and switched as the app is, halfway pictures (also built plainly, as their timing means nothing with the checks on), the display link's latch and drain; the judge of pictures on made-up runs; and the app's own program is asked for the numbers of its pipelines, which have to be the finished ones (tools/check_numbers.py, some 10 s, 2.4 GB)
@@ -13,7 +13,8 @@ tests=1; release=0; A=""; RUNS=1
 for a in "$@"; do case "$a" in
   --bundle-only) tests=0;; --with-tests) tests=1;; --release) tests=1; release=1;; --again=<2-99>) tests=2; release=1; RUNS="${a#*=}";; -*) echo "tools/check_app.sh [--bundle-only | --with-tests | --release | --again=<times>] [app]"; exit 2;;
   *) [ -z "$A" ] || { echo "one app at a time"; exit 2; }; A="${a:a}";; esac; done
-FINAL="${${FINAL:-$P/build/final}:a}"; cd "$P" || exit 2; A="${A:-$P/app/Smash.app}"; N="${${A:t}%.app}"; X="$A/Contents/MacOS/$N"; E="$P/engine/dm"
+FINAL="${${FINAL:-$P/build/final}:a}"; cd "$P" || exit 2; source "$P/tools/run_guard.sh" || exit 2
+A="${A:-$(smash_bundle "$P/app")}"; N=Smash; X="$A/Contents/MacOS/$N"; E="$P/engine/dm"
 [ -f "$X" ] || { echo "FAIL: there is no app at $A"; exit 1; }
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer PYTHONDONTWRITEBYTECODE=1; setopt pipefail
 T="$(mktemp -d "${TMPDIR:-/tmp}/check_app.XXXXXX")" || exit 2; trap 'rm -rf "$T"' EXIT; trap 'exit 1' INT TERM HUP; mkdir -p "$T/out" "$T/home" "$T/host"
@@ -31,11 +32,10 @@ pass() { echo "PASS $1"; }; fail() { echo "FAIL $1"; return 1; }
 
 # ---- the bundle
 c_signature() {
-  local v s f e; v="$(codesign --verify --deep --strict "$A" 2>&1)" || { fail "signature: not whole: $v"; return 1; }
-  s="$(codesign -dv "$A" 2>&1)" || { fail "signature: cannot be read"; return 1; }; f="$(echo "$s" | grep -oE 'flags=[^ ]+')"
-  echo "$f" | grep -qE '[(,]runtime[,)]' || { fail "signature: without the hardened runtime ($f)"; return 1; }
-  e="$(codesign -d --entitlements - --xml "$A" 2> /dev/null)" || { fail "signature: its entitlements cannot be read"; return 1; }; [ -z "$e" ] || { fail "signature: it carries entitlements: $e"; return 1; }
-  pass "signature: whole, $f, 0 entitlements"
+  local mode=inspect
+  [ "$release" = 0 ] || mode=release
+  "$P/tools/check_controller_signature.sh" "$A" "$mode" || { fail "signature: app or helper failed verification"; return 1; }
+  pass "signature: game and controller helper"
 }
 c_hook() {
   local w h; w="$(strings -a "$X" | grep '^DM_\|DM_FIGHT\|DM_SWEEP')"; echo "$w" | grep -q '^DM_ROOT$' || { fail "sweep's hook: the program's words cannot be read"; return 1; }   # (a word every player has)
@@ -48,8 +48,8 @@ c_libraries() {
   o="$(echo "$l" | grep -iE 'vulkan|moltenvk|opengl|/libgl|angle|rosetta|translat|hypervisor|dxmt|d3d')"; [ -z "$o" ] || { fail "libraries: ${o//$'\n'/, }"; return 1; }
   [ "$(lipo -archs "$X")" = arm64 ] || { fail "libraries: the program is not for arm64 alone"; return 1; }
   x="$(find "$A/Contents" \( -name '*.dylib' -o -name '*.framework' -o -name '*.bundle' -o -name '*.xpc' -o -name '*.appex' -o -name '*.so' -o -name '*.app' \) -print)" || { fail "libraries: the app cannot be looked through"; return 1; }
-  [ -z "$x" ] && [ "$(ls -A "$A/Contents/MacOS")" = "$N" ] || { fail "libraries: more programs in the app than its own: ${x:-$(ls -A "$A/Contents/MacOS")}"; return 1; }
-  pass "libraries: $(echo "$l" | wc -l | tr -d ' '), all Apple's; no Vulkan, MoltenVK, OpenGL or translator; arm64 only, one program"
+  [ "$x" = "$A/Contents/Helpers/Controller Helper.app" ] && [ "$(ls -A "$A/Contents/Helpers")" = "Controller Helper.app" ] && [ "$(ls -A "$A/Contents/MacOS")" = "$N" ] || { fail "libraries: more programs in the app than its own: ${x:-$(ls -A "$A/Contents/MacOS")}"; return 1; }
+  pass "libraries: $(echo "$l" | wc -l | tr -d ' '), all Apple's; no Vulkan, MoltenVK, OpenGL or translator; arm64 only, game and Controller Helper"
 }
 c_built() { python3 tools/check_code.py "$A" "$E/host/gen/$G/native" build/native/embed "$FINAL/pso-full" $ARCHIVES $PIPELINES; }
 c_patches() {   # the game's code in build/native was rewritten by the rewriter and the game's patches as they are now (the rewriter leaves their sums, tools/embed_code.py hands them on)
@@ -87,7 +87,17 @@ c_folders() {   # as in the build, and as many as there have to be: a build that
     case $w in addons) s=(build/step1/aoc/*(N));; font) s=(build/step1/font/*(N));; progress) s=(save/from-smash-couch/*(N));; esac
     python3 tools/same_files.py $w "$r/$w" $s || { x=1; continue; }; s=("$r/$w"/**/*(DN.)); [ $#s = $n ] || { fail "$w: $#s files, not $n"; x=1; }; done; return $x
 }
-c_name() { local k v; for k in CFBundleName CFBundleDisplayName; do v="$(plutil -extract $k raw "$A/Contents/Info.plist" 2>&1)"; [ "$v" = Smash ] || { fail "name: the app calls itself '$v', not Smash"; return 1; }; done; pass "name: Smash"; }   # (macOS keeps permissions and saves by it)
+c_name() {
+  local k v expected="$SMASH_TITLE"
+  [[ $release == 0 && ${A:t} == Smash.app ]] && expected=Smash
+  [[ ${A:t} == "$expected.app" ]] || { fail "name: expected $expected.app"; return 1; }
+  for k in CFBundleName CFBundleDisplayName CFBundleExecutable; do
+    [[ $k == CFBundleExecutable ]] && expected=$N
+    v="$(plutil -extract "$k" raw "$A/Contents/Info.plist" 2>&1)"
+    [[ $v == "$expected" ]] || { fail "name: $k is '$v', expected '$expected'"; return 1; }
+  done
+  pass "name: ${A:t}, program $N"
+}
 c_modules() { .venv/bin/python tools/check_modules.py "$X"; }   # every word of the game's rewritten code in the program itself
 c_rules() { local x=0; python3 tools/check_rules.py || x=1; python3 tools/check_calls.py || x=1; python3 tools/check_tests.py || x=1; .venv/bin/python tools/check_judges.py || x=1; return $x; }   # the project's own rules, by its sources: with the tests only, an app already in use is not worse for them
 c_commit() {   # the app says which saved state of the engine it was made from (tools/make_app.sh); a + means changes that were not saved
@@ -115,6 +125,7 @@ verdict() {   # <name> <exit code> <file>: a test that says nothing about its ch
   if [ "$2" != 0 ]; then [ "$2" = 124 ] && fail "test $1: not finished after ${LIMIT:-600} s, ended" || fail "test $1: exit code $2"; grep -iE 'fail|error' "$3" | head -8 | cut -c1-240 | sed 's/^/       /'; return 1; fi
   [ -s "$3" ] || { fail "test $1: it said nothing"; return 1; }; pass "test $1: $(tail -1 "$3" | cut -c1-150)"
 }
+c_t_pair() { PAIR_OFFLINE_OUT="$T/pair" TMPDIR="$T/home" again $limit tools/pair_test/build.sh --offline > "$T/pair.log" 2>&1; verdict "offline pairing and helper" $? "$T/pair.log"; }
 c_t_controllers() { TMPDIR="$T/home" again $limit tools/test_controllers.sh > "$T/ctl.log" 2>&1; verdict "fake controllers" $? "$T/ctl.log"; }
 in_parts() {   # <name>: every part has to end well and to say that it was that part, with checks, none of them failed
   local t=$1 i c n sum=0 bad=0 k=0
@@ -184,7 +195,7 @@ the_bundle() {   # and, once it is known to be whole, what is opened out of it: 
   run c_signature c_name c_hook c_libraries c_built c_modules c_patches c_shaders c_game c_guide c_list c_made c_folders c_commit c_sources; [ $tests = 1 ] || return $bad
   if [ $bad = 0 ]; then run c_numbers; else echo "FAIL numbers: not asked, the bundle failed"; fi; [ $release = 1 ] && run c_t_web; return $bad
 }
-the_tests() { run c_rules c_t_controllers c_t_guards c_t_ghosts c_t_orders c_t_host c_t_tsan c_t_gfx c_t_ship c_t_inbetween c_t_latch c_t_drain; return $bad; }
+the_tests() { run c_rules c_t_controllers c_t_pair c_t_guards c_t_ghosts c_t_orders c_t_host c_t_tsan c_t_gfx c_t_ship c_t_inbetween c_t_latch c_t_drain; return $bad; }
 [ $tests = 2 ] && the_bundle() { run c_t_web; return $bad; }
 if [ $tests != 0 ]; then the_bundle > "$T/bundle" 2>&1 & one=$!; the_tests > "$T/tests" 2>&1 & two=$!   # the tests need nothing of the bundle's checks
   wait $one || bad=1; cat "$T/bundle"; wait $two || bad=1; cat "$T/tests"; run c_t_inbetween_plain   # (the timed one alone)

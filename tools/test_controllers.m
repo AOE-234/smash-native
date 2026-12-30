@@ -242,21 +242,11 @@ static NSView *hq_line_view(NSRect r, NSString *s) { (void)r; g_line = s; g_line
 #define NSTimer FakeTimer
 #define NSAppleEventManager FakeEvents
 #define CACurrentMediaTime() ((double)g_t / 1e9)
-static FakeView *g_name_view;
-static NSString *playerName(int p);
-static void playerSetName(int p, NSString *name);
 static void (^g_fs_failed)(void);
 #include "front_pads.inc"
 // No UI, real settings, vibration, or radio in this harness.
 static void guide_click(int i) { (void)i; }
-static NSString *test_names[8];
-static NSString *playerName(int p) { return test_names[p-1]; }
-static void playerSetName(int p, NSString *name) { test_names[p-1]=name; }
-static void playerCycle(int p,int by) { (void)p; (void)by; }
-static void guide_buzz(int p) { (void)p; }
-#include "ctrl_move_mac.h"
 static void guide_radio(int on) { (void)on; }
-static void guide_name_draw(void) {}
 static int g_fs_starting;
 static void layer_opaque_sync(NSScreen *s, int on) { (void)s; (void)on; }
 #pragma push_macro("NSApp")
@@ -944,11 +934,66 @@ static void t_box_with(const char *name, uint32_t npad, uint32_t style, uint64_t
     for (int i=0;i<2;i++) {
         guide_up(); tick(2); PRESS(RIGHT); OK(!g_guide.page && ui_open(),"%s: direction only lights",name);
         cg_go(&g_guide,CG_PRO); tick(2); set(i?B_:A_); tick(1);
-        OK(ui_open() && !g_guide.page && !g_answers,"%s: back from help",name);
+        OK(i ? ui_open() && g_guide.mode==CG_CONNECT && !g_answers : !ui_open() && g_answers==1,"%s: B goes back, A plays from help",name);
         QUIET(); ui_cancel(); tick(40); QUIET(); OK(g_ui,"%s: still held",name);
         set(NONE);tick(2);OK(!g_ui && g_answers==1,"%s: over",name);QUIET();
     }
 #undef PRESS
+}
+// One physical switch goes through the real reader, game HID, hand glyph,
+// Connect, More help and Lineup. Also keep holding it past the settle timeout.
+static void guide_confirm(const char *path,NSString *glyph,void (^set)(int)) {
+    set(1); tick(2);
+    OK(tc_read(0).buttons==DM_BTN_A,"%s: the game receives A",path);
+    pad_hand hand=hand_now(NULL);
+    OK([hand_symbols(hand)[PG_A] isEqual:glyph],"%s: printed confirm glyph %@",path,glyph);
+    guide_up(); tick(5); guide_seats(hand.who); tick(5);
+    OK(ui_open() && !g_guide.sweep,"%s: held on open",path);
+    set(0); tick(3); cg_connect(&g_guide); tick(3); set(1); tick(60);
+    OK(ui_open() && g_guide.page==CG_XBOX && !g_guide.sweep,"%s: holding A from Connect cannot play",path);
+    set(0); tick(3); set(1); tick(1);
+    OK(g_guide.sweep && !g_guide.page,"%s: a fresh A on help plays",path);
+    tick(180); OK(!g_ui && !tc_read(0).buttons,"%s: still held after settle",path);
+    set(1); tick(2); OK(!tc_read(0).buttons,"%s: another held report stays masked",path);
+    set(0); tick(3); set(1); OK(tc_read(0).buttons==DM_BTN_A,"%s: a fresh press reaches the game",path);
+    set(0); tick(3); guide_up(); tick(3); guide_seats(hand.who); set(1); tick(1);
+    OK(g_guide.sweep && !tc_read(0).buttons,"%s: A starts the lineup sweep",path);
+    set(0); tick(45); OK(!g_ui && !tc_read(0).buttons,"%s: released during sweep",path);
+}
+static void t_guide_paths(void) {
+    section("GUIDE: physical confirm on each input path, by place and by letter");
+    for(int letters=0;letters<2;letters++) {
+        setenv("DM_PAD_LETTERS",letters?"1":"0",1); dm_pad_letters_reset();
+        NSString *glyph=letters?@"a.circle":@"b.circle";
+        GC *gc=gc_connect(@"Xbox One",@"Xbox Wireless Controller"); Pad *g=gc.extendedGamepad;
+        guide_confirm("GameController",glyph,^(int held){press(letters?g.buttonA:g.buttonB,held);gc_send(gc);});
+        osk_up(10,0); tick(2);
+        Btn *space=letters?g.buttonY:g.buttonX,*del=letters?g.buttonX:g.buttonY;
+        press(space,1);gc_send(gc);tick(1);press(space,0);gc_send(gc);tick(1);TYPED(" ");
+        press(del,1);gc_send(gc);tick(1);press(del,0);gc_send(gc);tick(1);TYPED("");
+        ui_cancel();tick(3);gc_disconnect(gc);tc_reset(1);pad_slots_reset(&g_slots);
+        Dev *raw=hid_connect(0x2dc8,0x301b,@"8BitDo",elements(16,0,0));
+        for(uint32_t u=0x30;u<=0x35;u++)hid_value(raw,1,u,128);
+        hid_value(raw,1,0x39,8);
+        guide_confirm("raw HID",letters?@"circle.grid.cross.down.filled":@"circle.grid.cross.right.filled",
+            ^(int held){hid_value(raw,9,letters?1:2,held);});
+        hid_disconnect(raw);tc_reset(1);pad_slots_reset(&g_slots);
+        for(int x=0;x<2;x++) {
+            gip_pad *usb=usb_xbox(x,"USB pad");
+            guide_confirm(x?"XUSB":"GIP",glyph,^(int held){
+                uint8_t r[20]={x?0:0x20,x?20:0,0,x?0:14};
+                r[x?3:4]=held<<(letters?4:5);usb_xbox_packet(usb,r,x?20:18);
+            });
+            g_gippads=usb->next;gippad_detach(usb);free(usb);tc_reset(1);pad_slots_reset(&g_slots);
+        }
+        Dev *steam=hid_connect(PAD_STEAM_VID,PAD_STEAM_PID_WIRED,@"Steam Controller",nil);
+        guide_confirm("Steam",glyph,^(int held){
+            uint8_t r[64]={1,0,1,60};uint32_t bits=held?(letters?PAD_STEAM_A:PAD_STEAM_B):0;
+            memcpy(r+8,&bits,3);dev_report(steam,r,64);
+        });
+        hid_disconnect(steam);tc_reset(1);pad_slots_reset(&g_slots);
+    }
+    unsetenv("DM_PAD_LETTERS");dm_pad_letters_reset();
 }
 static void t_boxes(void) {
     section("BOX: every kind of controller types a name, answers an error; the game behind reads nothing");
@@ -1057,21 +1102,21 @@ static void t_boxes(void) {
         OK(hand_now(NULL).kind == PAD_KEYBOARD, "all gone"); tc_reset(1); pad_slots_reset(&g_slots); g_last = (pad_last){0};
     }
 
-    section("BOX: the first press of a controller that comes while the guide is open does not close it; one macOS does not know is no Xbox pad");
+    section("BOX: face buttons on arriving controllers do not play; one macOS does not know is no Xbox pad");
     {
-        #define OPEN(s) OK(ui_open() && g_guide.page == CG_START, s)
+        #define OPEN(s) OK(ui_open() && g_guide.page == CG_NONE, s)
         g_last = (pad_last){0}; GC *xb = gc_connect(@"Xbox One", @"Xbox Wireless Controller"); guide_up(); tick(200);
-        GC *mf = gc_connect(@"MFi", @"Some Gamepad"); tick(5); uint32_t there = 0; hand_now(&there); OK(there == (1u << CG_XBOX | CG_ELSE), "an MFi pad beside it: 0x%x", there); press(mf.extendedGamepad.buttonB, 1); gc_send(mf); tick(30); OPEN("GameController's: its first press"); OK(hand_now(NULL).kind == PAD_GENERIC && !strcmp(pad_glyph(hand_now(NULL).kind, 0, PG_A), "b.circle"), "it has the usual letters"); press(mf.extendedGamepad.buttonB, 0); gc_send(mf); tick(10); OPEN("let go");
+        GC *mf = gc_connect(@"MFi", @"Some Gamepad"); uint32_t there = 0; hand_now(&there); OK(there == (1u << CG_XBOX | CG_ELSE), "an MFi pad beside it: 0x%x", there); press(mf.extendedGamepad.buttonB, 1); gc_send(mf); tick(30); OPEN("GameController's: its first press"); OK(hand_now(NULL).kind == PAD_GENERIC && !strcmp(pad_glyph(hand_now(NULL).kind, 0, PG_A), "b.circle"), "it has the usual letters"); press(mf.extendedGamepad.buttonB, 0); gc_send(mf); tick(10); OPEN("let go");
         gip_pad *wired = usb_xbox(0, "USB pad"); uint8_t *b = calloc(1, 18); b[0] = 0x20; b[3] = 14; b[4] = 1 << 4; tick(5); usb_xbox_packet(wired, b, 18); tick(30); OPEN("a wired Xbox pad's"); b[4] = 0; usb_xbox_packet(wired, b, 18); tick(10);
         Dev *o = hid_connect(0x2dc8, 0x301b, @"8BitDo", elements(16, 0, 0)); for (uint32_t u = 0x30; u <= 0x35; u++) hid_value(o, 1, u, 128); hid_value(o, 1, 0x39, 8); tick(5); __block int named = 0; hands(^(pad_hand h, int waiting) { (void)waiting; named += h.kind == PAD_OTHER; }); OK(!named, "not named yet"); hid_value(o, 9, 2, 1); tick(30); OPEN("a plain HID pad's, which is a player from it on"); pad_hand own = hand_now(&there); OK(own.kind == PAD_OTHER && own.there == CG_ELSE && !(there >> (CG_PAGES + 1)), "and it is in hand: 0x%x", there); hid_value(o, 9, 2, 0); tick(10); OPEN("and let go");
-        S2 *s2 = s2_connect(S2_PID_PRO); tick(5); s2.buttons = S2_A; [s2 send]; tick(30); OPEN("a Switch 2 Pro Controller's"); s2.buttons = 0; [s2 send]; tick(65); s2.buttons = S2_PLUS; [s2 send]; tick(2); OK(!ui_open(), "its second press starts the game"); s2.buttons = 0; [s2 send]; tick(3); OK(!g_ui, "over");
+        S2 *s2 = s2_connect(S2_PID_PRO); s2.buttons = S2_A; [s2 send]; tick(30); OPEN("a Switch 2 Pro Controller's"); s2.buttons = 0; [s2 send]; tick(65); s2.buttons = S2_PLUS; [s2 send]; tick(2); OK(!ui_open(), "its second press starts the game"); s2.buttons = 0; [s2 send]; tick(3); OK(!g_ui, "over");
         guide_up(); tick(5); press(mf.extendedGamepad.buttonMenu, 1); gc_send(mf); tick(2); OK(!ui_open(), "opened again, the MFi pad is known: one press"); press(mf.extendedGamepad.buttonMenu, 0); gc_send(mf); tick(3); OK(!g_ui, "over");
         guide_up(); tick(200); S2 *jl = s2_connect(S2_PID_JOYCON_L); tick(5); press(xb.extendedGamepad.buttonMenu, 1); gc_send(xb); tick(2); OK(!ui_open(), "one that was there closes it while another has just come"); press(xb.extendedGamepad.buttonMenu, 0); gc_send(xb); tick(3);
         s2_disconnect(jl); s2_disconnect(s2); hid_disconnect(o); g_gippads = wired->next; gippad_detach(wired); free(wired); free(b); gc_disconnect(mf); gc_disconnect(xb); tc_reset(1); pad_slots_reset(&g_slots); g_last = (pad_last){0};
         #undef OPEN
     }
 
-    section("BOX: a controller that was connected as the guide opened closes it at once, whenever macOS names it; one connected since does not, however soon");
+    section("BOX: a controller can play as soon as macOS has named it");
     {
         static const int ms[] = {16, 500, 1900, 5000}; g_reg = [NSMutableArray new]; g_last = (pad_last){0};
         static const struct { const char *category, *name; int vid, pid; } kind[] = {{"Xbox One", "Xbox Wireless Controller", 0x045e, 0x0b13}, {"DualSense", "DualSense Wireless Controller", 0x054c, 0x0ce6}, {"Switch Pro Controller", "Pro Controller", 0x057e, 0x2009}, {"MFi", "Some Gamepad", 0x1234, 1}};
@@ -1079,15 +1124,15 @@ static void t_boxes(void) {
         for (int k = 0; k < 4; k++) for (int t = 0; t < 4; t++) for (int there = 0; there < 2; there++) for (int beside = 0; beside < 2; beside++) {
             Dev *d = dev_new(kind[k].vid, kind[k].pid, @(kind[k].name), @"Bluetooth"); [g_reg removeAllObjects]; if (beside) [g_reg addObject:other]; if (there) [g_reg addObject:d];
             guide_up(); step((uint64_t)ms[t] * MS); tick(1); if (!there) [g_reg addObject:d]; GC *c = gc_connect(@(kind[k].category), @(kind[k].name)); tick(5); Btn *b = c.extendedGamepad.buttonMenu;
-            press(b, 1); gc_send(c); tick(1); OK(ui_open() != there, "%s after %d ms, connected before %d: its first press", kind[k].category, ms[t], there); tick(20); press(b, 0); gc_send(c); tick(8); OK(ui_open() != there && (there || g_guide.page == CG_START), "and let go");
-            if (!there) { tick(64); press(b, 1); gc_send(c); tick(1); OK(!ui_open(), "%s: its second press", kind[k].category); press(b, 0); gc_send(c); tick(3); } OK(!g_ui, "over"); gc_disconnect(c); tc_reset(1); pad_slots_reset(&g_slots); g_last = (pad_last){0};
+            press(b, 1); gc_send(c); tick(1); OK(!ui_open(), "%s after %d ms, connected before %d: Menu plays", kind[k].category, ms[t], there);
+            press(b, 0); gc_send(c); tick(8); OK(!g_ui, "over"); gc_disconnect(c); tc_reset(1); pad_slots_reset(&g_slots); g_last = (pad_last){0};
         }
         // Two alike, one there and one new, both named at once: neither is taken for the one that was there. A wired Xbox pad read here goes by its own entry
-        [g_reg removeAllObjects]; Dev *a = dev_new(0x045e, 0x0b13, @"Xbox Wireless Controller", @"Bluetooth"), *z = dev_new(0x045e, 0x0b13, @"Xbox Wireless Controller", @"Bluetooth"); [g_reg addObject:a]; guide_up(); tick(30); [g_reg addObject:z]; GC *one = gc_connect(@"Xbox One", @"Xbox Wireless Controller"); tick(3);
+        [g_reg removeAllObjects]; Dev *a = dev_new(0x045e, 0x0b13, @"Xbox Wireless Controller", @"Bluetooth"), *z = dev_new(0x045e, 0x0b13, @"Xbox Wireless Controller", @"Bluetooth"); [g_reg addObject:a]; guide_up(); tick(30); [g_reg addObject:z]; GC *one = gc_connect(@"Xbox One", @"Xbox Wireless Controller");
         press(one.extendedGamepad.buttonB, 1); gc_send(one); tick(2); OK(ui_open(), "one of two alike, one of them new"); press(one.extendedGamepad.buttonB, 0); gc_send(one); tick(8); ui_cancel(); tick(2); gc_disconnect(one); tc_reset(1); pad_slots_reset(&g_slots);
         for (int there = 0; there < 2; there++) {
             [g_reg removeAllObjects]; Dev *u = dev_new(0x0e6f, 1, @"USB pad", @"USB"); if (there) [g_reg addObject:u]; guide_up(); tick(94); if (!there) [g_reg addObject:u]; gip_pad *w = usb_xbox(0, "USB pad"); w->entry = (uint64_t)u.loc; uint8_t *r = calloc(1, 18); r[0] = 0x20; r[3] = 14; tick(3);
-            r[4] = 4; usb_xbox_packet(w, r, 18); tick(1); OK(ui_open() != there, "a wired Xbox pad named 1.5 s after, connected before %d", there); r[4] = 0; usb_xbox_packet(w, r, 18); tick(8); ui_cancel(); tick(2); OK(!g_ui, "over"); g_gippads = w->next; gippad_detach(w); free(w); free(r); tc_reset(1); pad_slots_reset(&g_slots);
+            r[4] = 4; usb_xbox_packet(w, r, 18); tick(1); OK(!ui_open(), "a wired Xbox pad named 1.5 s after, connected before %d", there); r[4] = 0; usb_xbox_packet(w, r, 18); tick(8); ui_cancel(); tick(2); OK(!g_ui, "over"); g_gippads = w->next; gippad_detach(w); free(w); free(r); tc_reset(1); pad_slots_reset(&g_slots);
         }
         g_reg = nil; g_last = (pad_last){0};
     }
@@ -1123,7 +1168,7 @@ static void t_boxes(void) {
     section("BOX: what the game asks for waits behind the controller guide; the keyboard closes it");
     {
         __block int ran = 0; after_guide(^{ ran++; }); OK(ran == 1, "no guide: at once"); guide_up(); after_guide(^{ ran += 10; }); tick(5); OK(ran == 1, "it waits"); ui_cancel(); tick(2); OK(ran == 11 && !g_ui, "and comes once it is over");
-        guide_up(); ui_typed(UI_KEY_RIGHT, NULL, 0, 0); ui_typed(UI_KEY_TAB, (uint16_t[]){'\t'}, 1, 0); OK(g_guide.page == 2, "the arrow and Tab"); ui_typed(UI_KEY_TAB, (uint16_t[]){0x19}, 1, 0); ui_typed(UI_KEY_LEFT, NULL, 0, 0); ui_typed(UI_KEY_LEFT, NULL, 0, 0); OK(g_guide.page == CG_PAGES - 1, "back and round");
+        guide_up(); cg_go(&g_guide,CG_PLAYSTATION); ui_typed(UI_KEY_RIGHT, NULL, 0, 0); ui_typed(UI_KEY_TAB, (uint16_t[]){'\t'}, 1, 0); OK(g_guide.page == 2, "the arrow and Tab"); ui_typed(UI_KEY_TAB, (uint16_t[]){0x19}, 1, 0); ui_typed(UI_KEY_LEFT, NULL, 0, 0); ui_typed(UI_KEY_LEFT, NULL, 0, 0); OK(g_guide.page == CG_XBOX, "back and round");
         static const unsigned close_with[] = {UI_KEY_RETURN, UI_KEY_ENTER, UI_KEY_SPACE, UI_KEY_ESCAPE}; ui_cancel(); tick(2); for (int i = 0; i < 4; i++) { guide_up(); ui_typed(close_with[i], NULL, 0, 1); OK(ui_open(), "held from before: no"); ui_typed(close_with[i], NULL, 0, 0); OK(!ui_open(), "key %u closes it", close_with[i]); tick(2); OK(!g_ui && g_answers == 1, "over"); }
     }
 
@@ -1192,7 +1237,7 @@ static void t_guide_first_press(void) {
         [in report:@[key[(NSUInteger)k]] stick:0]; if (tap && joins) [in report:@[] stick:0]; [in said]; OK(joins || came, "%s: in between", is); OK(ui_open(), "%s: still open", is);
         if (tap && !joins) { [in report:@[] stick:0]; [in said]; }
         ui_turn((double)g_t / 1e9); OK(ui_open(), "%s: the next turn", is); if (late) step(700 * MS);
-        tick(1); OK(ui_open(), "%s: and the next", is); tick(4); OK(ui_open() && g_guide.page == CG_START, "%s: open", is); OK(pad_slot_of(&g_slots, (__bridge const void *)c) == 0, "%s: it is player 1", is);
+        tick(1); OK(ui_open(), "%s: and the next", is); tick(4); OK(ui_open() && g_guide.page == CG_NONE, "%s: open", is); OK(pad_slot_of(&g_slots, (__bridge const void *)c) == 0, "%s: it is player 1", is);
         [in report:@[] stick:0]; [in said]; tick(3); OK(ui_open(), "%s: let go: open", is); tick(65); [in report:@[GCInputButtonMenu] stick:0]; [in said]; tick(1); OK(!ui_open(), "%s: its next press closes the guide", is);
         [in report:@[] stick:0]; [in said]; tick(3); OK(!g_ui, "%s: over", is); g_meanwhile = nil; gc_disconnect(c); [g_reg removeAllObjects]; g_press_to_join = 0; tc_reset(1); pad_slots_reset(&g_slots);
     }
@@ -1224,78 +1269,57 @@ static void t_merge(void) {
 static void looks(double s) { for (int i = 0; i < (int)(s * 4 + .5); i++) { step(250 * MS); pads_gone_look(); if (g_ui) ui_turn((double)g_t / 1e9); } }   // as the timer in pads_start
 static void gone_over(void) { g_watch = (pad_watch){0}; g_ui = UI_NONE; g_ui_answer = nil; g_guide = (ctrl_guide){0}; g_guide_paused = 0; g_line = nil; g_lines = 0; dm_input_hold_by(DM_HOLD_FRONT, 0); prompt_over(); tc_reset(1); pad_slots_reset(&g_slots); g_last = (pad_last){0}; g_focus = 1; }
 static void t_guide_close(void) {
-    section("GUIDE: close the guide with an unfinished name, a menu or a controller page");
-    const char *cases[]={"Command-G","Window menu","last controller lost","one lost","lost and back",
-                         "window close","quit","PLAY after name canceled","Connect","My controller","My player"};
-    for(int i=0;i<11;i++) {
-        gone_over(); g_press_to_join=0; g_save_waits=0;
-        holder h=holder_new(0), other={0}; if(i==3)other=holder_new(1);
-        playerSetName(1,@"Saved"); guide_open(1); tick(3);
-        cg_met *m=cg_find(&g_guide,g_slots.owner[0]);
-        if(!OK(m!=NULL,"%s: controller",cases[i])) { h.gone(); if(other.gone)other.gone(); continue; }
-        h.set(H_X); tick(2); h.set(H_NONE); tick(2);
-        OK(m->edit,"%s: My player",cases[i]);
-        if(i!=10) {
-            m->row=i==8?CG_LINK:i==9?CG_CONTROLS:CG_NAME;
-            h.set(H_A);tick(2);h.set(H_NONE);tick(3);
-        }
-        if(i<8) {
-            osk_insert(&g_osk,'Z');
-            OK(g_name_owner==m->who && g_osk.phase==OSK_OPEN && g_osk.len==6,"%s: typing",cases[i]);
-        } else if(i!=10) OK(g_guide.mode==(i==8?CG_CONNECT:CG_TEST),"%s: open",cases[i]);
-        if(i>=2 && i<=4) {
-            h.gone();tick(3);OK(!g_name_owner && ui_open(),"%s: editor gone, guide stays",cases[i]);
-            if(i==4) { h=holder_new(0);tick(3); }
-        }
-        if(i==5 || i==6) {
-            if(i==5) { int count=g_quits; OK(![[DmWinDelegate new] windowShouldClose:nil] && g_quits==count+1,"close requests quit"); }
-            OK(command_q()==NSTerminateNow,"%s: quit",cases[i]);
-        } else if(i==7) {
-            ui_typed(UI_KEY_ESCAPE,NULL,0,0);tick(4);
-            h.set(H_B);tick(2);h.set(H_NONE);tick(3);
-            h.set(H_PLAY);tick(2);h.set(H_NONE);
-        } else [[DmGuideTarget new] toggleGuide:i==0?nil:[NSObject new]];
-        tick(180);
-        OK(!g_ui && !g_name_owner && g_guide.phase==CG_IDLE && !g_guide_paused,
-           "%s: UI %d guide %d hidden editor %d",cases[i],g_ui,g_guide.phase,!!g_name_owner);
-        OK(!m->edit && !g_guide.owner && !g_guide.mode && [playerName(1) isEqual:@"Saved"],"%s: discard child state",cases[i]);
-        if(i==2 || i==3)h=holder_new(0);
-        h.set(H_A);tick(2);OK(tc_read(0).buttons&DM_BTN_A,"%s: next press reaches game",cases[i]);
-        h.set(H_NONE);h.gone();if(other.gone)other.gone();
-        guide_end();
+    section("GUIDE: two Joy-Con reports in either order have one place without pressing");
+    for(int side=0;side<2;side++) {
+        gone_over();g_press_to_join=0;guide_up();tick(3);
+        Dev *first=jc_connect(side);tick(3);const void *owner=g_slots.owner[0];
+        OK(owner && pad_slot_mask(&g_slots)==1,"first side %d",side);
+        Dev *second=jc_connect(!side);tick(3);
+        OK(g_slots.owner[0]==owner && pad_slot_mask(&g_slots)==1 && hand_now(NULL).kind==PAD_JOYCONS,"pair keeps its slot");
+        ui_cancel();tick(3);jc_disconnect(second);jc_disconnect(first);
     }
-    gone_over();
-}
-static void t_guide_change(void) {
-    section("GUIDE: My player moves, leaves and rejoins by every input path");
-    for(int k=0;k<5;k++) {
-        gone_over(); g_press_to_join=0;
-        holder h=holder_new(k); h.set(H_A); h.set(H_NONE); tick(2);
-        const void *who=g_slots.owner[0]; OK(who!=NULL,"%s joins P1",h.name);
-        guide_up(); tick(3); cg_met *m=cg_find(&g_guide,who);
-        OK(m!=NULL,"%s in guide",h.name);
-        if(!m) { h.gone(); continue; }
-        h.set(H_X);tick(2);h.set(H_NONE);tick(2);
-        OK(m->edit && m->row==CG_LINK,"%s: opened",h.name);
-        playerSetName(1,@"Example");m->row=CG_PLACE;h.set(H_A);tick(2);h.set(H_NONE);tick(3);
-        OK(pad_slot_of(&g_slots,who)==1 && !g_slots.owner[0] && [playerName(2) isEqual:@"Example"] && !playerName(1).length,"%s: moved with name",h.name);
-        m->row=CG_LEAVE;h.set(H_A);tick(3);h.set(H_A);tick(3);
-        OK(pad_slot_of(&g_slots,who)<0 && pad_slot_left(&g_slots,who),"%s: Leave press held",h.name);
-        h.set(H_NONE);tick(3);h.set(H_PLAY);tick(2);
-        OK(ui_open() && pad_slot_of(&g_slots,who)==0 && !pad_slot_left(&g_slots,who),"%s: next press rejoins only",h.name);
-        h.set(H_NONE);tick(65);h.set(H_PLAY);tick(2);h.set(H_NONE);tick(40);
-        OK(!g_ui,"%s: Play after release",h.name);
-        h.gone();
+    gone_over();guide_up();tick(2);
+    Dev *receiver=hid_connect(0x3434,0xd030,@"Keychron Link",elements(16,0,0));tick(3);
+    OK(!pad_slot_mask(&g_slots) && !g_guide.previousCount,"idle receiver never gets a panel");
+    Dev *raw=hid_connect(0,0,@"Lic Pro Controller",elements(14,1,0));tick(2);
+    OK(!pad_slot_mask(&g_slots) && g_guide.previousCount==1,"identifiable protocol waits for response");
+    uint8_t info[49]={0x21};info[13]=0x82;info[14]=0x02;dev_report(raw,info,49);step(600*MS);nin_calibration(raw);nin_report(raw,0,0,0,0,0);tick(2);
+    OK(pad_slot_mask(&g_slots)==1 && g_guide.previousCount==1,"real report assigns a slot");
+    ui_cancel();tick(3);hid_disconnect(raw);hid_disconnect(receiver);
+    for(int steam=0;steam<=1;steam++) {
+        gone_over();guide_up();tick(2);
+        Dev *pad=steam?hid_connect(PAD_STEAM_VID,PAD_STEAM_PID_WIRED,@"Steam Controller",nil):
+            hid_connect(0x054c,0x0268,@"PLAYSTATION(R)3 Controller",nil);
+        uint8_t report[64]={1,0,1,60}; if(!steam) { report[2]=report[3]=0; memset(report+6,128,4); }
+        dev_report(pad,report,steam?64:49);tick(3);
+        OK(pad_slot_mask(&g_slots)==1 && g_guide.previousCount==1,"neutral report, Steam %d",steam);
+        ui_cancel();tick(3);hid_disconnect(pad);
+    }
+    section("GUIDE: leave Controls or Connect, including a controller going away");
+    for(int i=0;i<5;i++) {
+        gone_over(); g_press_to_join=0; g_save_waits=0;
+        holder h=holder_new(0); guide_open(1); tick(3);
+        h.set(H_X); tick(2); h.set(H_NONE); tick(2);
+        OK(g_guide.mode==CG_TEST && g_focus==2 && ui_open(),"Controls on release");
+        if(i==0)ui_cancel(); // Command-G while the guide is up
+        if(i==1){h.gone(); tick(3); OK(g_guide.mode==CG_LINEUP,"owner gone"); ui_cancel();}
+        if(i==2) {h.set(H_B);tick(55);h.set(H_NONE);tick(2);
+            OK(ui_open() && g_guide.mode==CG_LINEUP,"held Back");
+            h.set(H_PLAY); tick(40); OK(g_ui && !tc_read(0).buttons,"held Play cannot reach game");h.set(H_NONE);}
+        if(i==3){cg_connect(&g_guide);tick(2);h.set(H_PLAY);tick(3);h.set(H_NONE);}
+        if(i==4){ui_typed(UI_KEY_ESCAPE,NULL,0,0); OK(g_guide.mode==CG_LINEUP && ui_open(),"Escape leaves Controls");
+            ui_typed(UI_KEY_ESCAPE,NULL,0,0);}
+        tick(45); OK(!g_ui && g_focus==1,"closed %d",i); if(i!=1)h.gone();
     }
     gone_over();
 }
 static void t_gone(void) {
-    section("GONE: the only controller goes: the guide opens, Smash waits, and it comes back with one press for itself");
+    section("GONE: the only controller goes: the guide keeps the lost panel while Smash waits");
     g_watch_on = 1; gone_over();
     for (int k = 0; k < 5; k++) {
         holder h = holder_new(k); h.set(H_A); h.set(H_NONE); looks(1); OK(!g_ui && g_focus == 1, "%s is there: nothing", h.name); h.gone(); looks(2.5); OK(!g_ui && g_focus == 1, "%s: gone for a moment", h.name);
-        looks(1); OK(g_ui == UI_GUIDE && ui_open() && g_focus == 2 && !g_lines, "%s: after 3 s the guide is open and Smash waits", h.name);
-        h = holder_new(k); tick(5); OK(ui_open() && g_focus == 2, "%s: back: still open", h.name); h.set(H_A); tick(2); h.set(H_NONE); tick(10); OK(ui_open() && g_focus == 2, "%s: its first press only says that it is there", h.name);
+        looks(1); OK(g_ui == UI_GUIDE && ui_open() && g_focus == 2 && !g_lines && g_guide.lost==1, "%s: after 3 s the guide keeps the lost panel and Smash waits", h.name);
+        h = holder_new(k); tick(5); OK(ui_open() && g_focus == 2, "%s: back: still open", h.name); h.set(H_B); tick(2); h.set(H_NONE); tick(10); OK(ui_open() && g_focus == 2, "%s: back button stays in guide", h.name); OK(!g_guide.lost,"%s: live panel restored",h.name);
         OK(!tc_read(0).buttons, "and the game reads nothing of it"); tick(65); h.set(H_PLAY); tick(2); h.set(H_NONE); tick(5); OK(!g_ui && g_focus == 1, "%s: the second closes the guide, and Smash goes on", h.name); looks(5); OK(!g_ui, "and that was all"); h.gone(); gone_over();
     }
     section("GONE: one of several pauses too");
@@ -1304,7 +1328,7 @@ static void t_gone(void) {
     OK(ui_open() && g_focus==2 && g_guide.lost==4,"P3 away"); ui_cancel();tick(3);looks(20);OK(!g_ui,"once");
     pads_reassign();looks(10);OK(!g_ui,"reassign");g_press_to_join=0;pads_changed(nil);looks(5);
     input_sync(0,0);gc_disconnect(b);looks(20);OK(!g_ui,"away");input_sync(1,0);looks(4);
-    OK(ui_open() && g_focus==2 && g_guide.lost==2,"P2 away"); ui_cancel();tick(3);gc_disconnect(a);looks(4);OK(ui_open(),"last controller");
+    OK(ui_open() && g_focus==2 && g_guide.lost==2,"P2 away"); ui_cancel();tick(3);gc_disconnect(a);looks(4);OK(ui_open() && g_guide.lost==1,"last controller");
     window_left(0, 0); g_focus = 2; input_sync(1, 0); looks(1); OK(ui_open(), "it is open still after another app was in front"); ui_cancel(); tick(2); OK(!g_ui && g_focus == 1, "closed with the mouse: Smash goes on"); looks(20); OK(!g_ui, "and it does not come back by itself"); gone_over();
     section("GONE: two Joy-Con join, the quit question is open, the keyboard plays");
     Dev *l = jc_connect(0), *r = jc_connect(1); nin_report(l, J_L, 0, 0, 0, 0); nin_report(l, 0, 0, 0, 0, 0); looks(1); jc_disconnect(l); looks(10); OK(!g_ui, "one half of a pair is gone: the other plays on"); jc_disconnect(r); looks(4); OK(g_ui == UI_GUIDE, "both"); gone_over();
@@ -1353,21 +1377,18 @@ static void t_third(void) {
         g_save_waits = waits; GC *other = gc_connect(@"Xbox One", @"Xbox Wireless Controller"); holder h = holder_new(k); (void)tc_read(0); (void)tc_read(1); home_up(h); OK(g_hq.phase == HQ_PROMPT && [g_said.third isEqual:@"Controllers"] && [g_said.x isEqual:@(pad_glyph(h.kind, 0, PG_X))] && g_said.loses == waits, "%s: the question names it (%@)", h.name, g_said.x);
         press(other.extendedGamepad.buttonY, 1); gc_send(other); OK(g_hq.phase == HQ_PROMPT, "%s: another player's top button answers nothing", h.name); press(other.extendedGamepad.buttonY, 0); gc_send(other);
         uint64_t r0 = tc_read(0).buttons, r1 = tc_read(1).buttons; h.set(H_X); step(16 * MS); uint64_t r2 = tc_read(0).buttons, r3 = tc_read(1).buttons; OK(!g_ui && g_focus == 2 && !r0 && !r1 && !r2 && !r3, "%s: pressed: Smash still waits and reads nothing (guide %d, focus %d, phase %d, %llx %llx)", h.name, g_ui, g_focus, g_hq.phase, r0 << 32 | r1, r2 << 32 | r3); h.set(H_NONE); step(16 * MS); hq_poll();
-        OK(g_ui == UI_GUIDE && ui_open() && g_focus == 2 && g_hq.phase == HQ_IDLE && !g_quits && !g_guide.ask, "%s: let go: the guide is open", h.name); tick(30); OK(ui_open() && !tc_read(0).buttons && !tc_read(1).buttons, "%s: it stays", h.name);
+        OK(g_ui == UI_GUIDE && ui_open() && g_focus == 2 && g_hq.phase == HQ_IDLE && !g_quits, "%s: let go: the guide is open", h.name); tick(30); OK(ui_open() && !tc_read(0).buttons && !tc_read(1).buttons, "%s: it stays", h.name);
         h.set(H_PLAY); tick(2); h.set(H_NONE); tick(5); OK(!g_ui && g_focus == 1, "%s: Menu closes it, and Smash goes on", h.name); h.gone(); gc_disconnect(other); gone_over(); g_save_waits = 0;
     }
     holder h = holder_new(0); home_up(h); h.set(H_X); window_left(0, 0); g_focus = 2; step(16 * MS); h.set(H_NONE); input_sync(1, 0); step(16 * MS); OK(!g_ui && g_hq.phase == HQ_IDLE && !g_hq.third, "the window is left meanwhile: no guide"); g_focus = 1;
     g_save_waits = 1; OK(command_q() == NSTerminateCancel && g_hq.phase == HQ_PROMPT && !g_said.third, "asked from the keyboard: the two choices as before"); h.set(H_X); h.set(H_NONE); OK(g_hq.phase == HQ_PROMPT, "and no third"); hq_key(0); h.gone(); gone_over(); g_save_waits = 0;
-    section("REASSIGN: from the guide over the game: the press for a place closes nothing");
-    GC *a = gc_connect(@"Xbox One", @"Xbox Wireless Controller"), *b = gc_connect(@"DualSense", @"DualSense Wireless Controller"); Pad *pa = a.extendedGamepad, *pb = b.extendedGamepad; press(pa.buttonY, 1); gc_send(a); press(pa.buttonY, 0); gc_send(a); press(pb.buttonY, 1); gc_send(b); press(pb.buttonY, 0); gc_send(b);
-#define SLOT(c) pad_slot_of(&g_slots, (__bridge const void *)REAL(c))
-    OK(SLOT(a) == 0 && SLOT(b) == 1, "(players 1 and 2)"); guide_open(1); tick(3); uint32_t th; hands(^(pad_hand x, int waiting) { (void)x; (void)waiting; }); (void)hand_now(&th); guide_seats(NULL); tick(2);
-    for (int i = 0; i < 8; i++) { press(pb.buttonY, 1); gc_send(b); tick(5); press(pb.buttonY, 0); gc_send(b); tick(10); } OK(ui_open() && SLOT(a) == 0 && SLOT(b) == 1, "player 2 still hits jump: everyone keeps their place");
-    press(pa.buttonY, 1); gc_send(a); tick(31); press(pb.buttonY, 1); gc_send(b); tick(9); press(pa.buttonY, 0); gc_send(a); tick(31); press(pb.buttonY, 0); gc_send(b); tick(5); OK(ui_open() && SLOT(a) == 0 && SLOT(b) == 1 && !g_guide.again, "two short jumps, one into the other: everyone keeps their place");
-    tick(630); press(pa.buttonY, 1); gc_send(a); tick(65); OK(ui_open() && SLOT(a) < 0 && SLOT(b) < 0 && g_guide.again, "the top button, held for a second: every place is free"); press(pa.buttonY, 0); gc_send(a); tick(10); OK(ui_open() && SLOT(a) < 0, "letting it go takes none");
-    press(pb.buttonB, 1); gc_send(b); tick(2); press(pb.buttonB, 0); gc_send(b); tick(10); OK(ui_open() && SLOT(b) == 0 && g_focus == 2, "the first to press is player 1, and the guide is still open (%d)", SLOT(b));
-    press(pa.buttonB, 1); gc_send(a); tick(2); press(pa.buttonB, 0); gc_send(a); tick(10); OK(ui_open() && SLOT(a) == 1, "the second is player 2 (%d)", SLOT(a)); OK(!tc_read(0).buttons && !tc_read(1).buttons, "the game reads nothing of it");
-    tick(65); press(pa.buttonMenu, 1); gc_send(a); tick(2); press(pa.buttonMenu, 0); gc_send(a); tick(42); OK(!g_ui && g_focus == 1, "Menu closes it"); gc_disconnect(a); gc_disconnect(b); g_press_to_join = 0; gone_over();
+    section("GUIDE: a long hold never changes places");
+    GC *a=gc_connect(@"Xbox One", @"Xbox Wireless Controller"), *b=gc_connect(@"DualSense", @"DualSense Wireless Controller");
+    guide_open(1);tick(5);
+    press(a.extendedGamepad.buttonY,1);gc_send(a);tick(75);press(a.extendedGamepad.buttonY,0);gc_send(a);tick(5);
+    OK(ui_open() && g_guide.mode==CG_LINEUP && g_slots.owner[0]==(__bridge const void*)REAL(a) &&
+        g_slots.owner[1]==(__bridge const void*)REAL(b),"held top button leaves both in place");
+    ui_cancel();tick(3);gc_disconnect(a);gc_disconnect(b);g_press_to_join=0;gone_over();
 }
 // ---- Home while the window is left ----
 @interface Running : NSObject
@@ -1424,17 +1445,17 @@ static void t_holds_end(void) {
     for (int k = 0; k < 5; k++) for (int small = 0; small < 2; small++) {
         gone_over(); g_press_to_join = 0; GC *o = gc_connect(@"Xbox One", @"Xbox Wireless Controller"); holder h = holder_new(k); h.set(H_X); h.set(H_NONE); Btn *ox = o.extendedGamepad.buttonY; press(ox, 1); gc_send(o); press(ox, 0); gc_send(o); const uint32_t both = pad_slot_mask(&g_slots);
         OK(__builtin_popcount(both) == 2, "(two players)"); guide_open(1); tick(5); guide_seats(NULL);
-#define KEEP(...) OK(ui_open() && pad_slot_mask(&g_slots) == both && !g_guide.again, __VA_ARGS__)
+#define KEEP(...) OK(ui_open() && pad_slot_mask(&g_slots) == both, __VA_ARGS__)
         h.set(H_X); tick(20); window_left(0, small); tick(5); h.set(H_NONE); tick(200); KEEP("%s: let go while away: everyone keeps their place", h.name); input_sync(1, 0); tick(100); KEEP("%s: and as Smash is back", h.name);
         press(ox, 1); gc_send(o); tick(20); window_left(0, small); tick(200); KEEP("%s: held on while away: nothing", h.name); input_sync(1, 0); tick(100); KEEP("%s: held on in Smash: nothing", h.name); press(ox, 0); gc_send(o); tick(5);
         window_left(0, small); tick(5); h.set(H_X); tick(100); input_sync(1, 0); tick(100); KEEP("%s: pressed while away and held on: nothing", h.name); h.set(H_NONE); tick(5);
         h.set(H_X); tick(40); window_left(0, small); input_sync(1, 0); tick(40); KEEP("%s: left and back between two looks: the hold is over", h.name); h.set(H_NONE); tick(5);
-        press(o.extendedGamepad.leftShoulder, 1); gc_send(o); tick(5); window_left(0, small); tick(5); press(o.extendedGamepad.leftShoulder, 0); gc_send(o); input_sync(1, 0); tick(5); OK(g_guide.page == CG_START, "%s: an L cut short turns no page", h.name);
-        h.set(H_X); tick(65); OK(ui_open() && !pad_slot_mask(&g_slots) && g_guide.again, "%s: a new hold gives new places", h.name); h.set(H_NONE); tick(5); g_press_to_join = 0; h.gone(); gc_disconnect(o);
+        press(o.extendedGamepad.leftShoulder, 1); gc_send(o); tick(5); window_left(0, small); tick(5); press(o.extendedGamepad.leftShoulder, 0); gc_send(o); input_sync(1, 0); tick(5); OK(g_guide.page == CG_NONE, "%s: an L cut short turns no page", h.name);
+        h.set(H_X); tick(65); OK(ui_open() && pad_slot_mask(&g_slots)==both && g_guide.mode==CG_LINEUP, "%s: another hold leaves places unchanged", h.name); h.set(H_NONE); tick(5); g_press_to_join = 0; h.gone(); gc_disconnect(o);
     }
     gone_over();
     {   Live *in = g_next_live = [Live new]; GC *c = gc_connect(@"DualSense", @"DualSense Wireless Controller"); step(0); [in report:@[GCInputButtonY] stick:0]; [in said]; step(0); [in report:@[] stick:0]; [in said]; step(0); guide_open(1); tick(5); guide_seats(NULL); window_left(0, 0); tick(5); [in report:@[GCInputButtonY] stick:0]; [in said]; tick(5);
-        input_sync(1, 0); tick(100); OK(ui_open() && pad_slot_mask(&g_slots) && !g_guide.again, "one that is read on a queue, held as Smash is back: nothing"); gc_disconnect(c); gone_over(); }
+        input_sync(1, 0); tick(100); OK(ui_open() && pad_slot_mask(&g_slots), "one that is read on a queue, held as Smash is back: nothing"); gc_disconnect(c); gone_over(); }
     section("LEFT: Home");
     for (int k = 0; k < 5; k++) for (int small = 0; small < 2; small++) {
         holder h = holder_new(k); GC *o = gc_connect(@"Xbox One", @"Xbox Wireless Controller"); Btn *hb = o.extendedGamepad.buttonHome; step(16 * MS);
@@ -1485,7 +1506,7 @@ int main(int argc, char **argv) { @autoreleasepool { @try {
     t_plain("PowerA wired pad for Switch, also the GameCube-style one", 0x20d6, 0xa711, wired);
     t_plain("PDP Wired Fight Pad Pro (GameCube-style)", 0x0e6f, 0x0185, wired);
     t_plain("EDGE F: HORIPAD for Switch by USB, if macOS does not list it", 0x0f0d, 0x00c1, wired);
-    t_nintendo_like(); t_ds3(); t_steam(); t_usb_xbox(); t_eight(); t_home(); t_owner(); t_home_turns(); t_window_left(); t_quit_asks(); t_edges(); t_boxes(); t_notices(); t_guide_first_press(); t_merge(); t_first_start(); t_guide_close(); t_guide_change(); t_gone(); t_stranger(); t_third(); t_in_front(); t_home_back(); t_holds_end(); t_start_box();
+    t_nintendo_like(); t_ds3(); t_steam(); t_usb_xbox(); t_eight(); t_home(); t_owner(); t_home_turns(); t_window_left(); t_quit_asks(); t_edges(); t_guide_paths(); t_boxes(); t_notices(); t_guide_first_press(); t_merge(); t_first_start(); t_guide_close(); t_gone(); t_stranger(); t_third(); t_in_front(); t_home_back(); t_holds_end(); t_start_box();
     section_end(); printf("\nfake controllers: %d checks, %d passed, %d failed\n", g_checks, g_checks - g_failed, g_failed);
 } @catch (NSException *e) { g_failed++; printf("  FAIL in '%s': a fake device was asked for what it does not have: %s\n", g_section, e.reason.UTF8String); }   // an exit code, no crash report
 } fflush(stdout); _exit(g_failed != 0); }

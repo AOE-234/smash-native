@@ -155,7 +155,7 @@ def main() -> int:
     archives, pipelines = int(sys.argv[5]), int(sys.argv[6])
     fail = 0
     with ThreadPoolExecutor(2) as ex:
-        mine, theirs = ex.submit(program, app / "Contents/MacOS" / app.stem), ex.submit(program, native)
+        mine, theirs = ex.submit(program, app / "Contents/MacOS/Smash"), ex.submit(program, native)
     for name, check in (
         ("program", lambda: check_program(mine.result(), theirs.result())),
         ("game code", lambda: check_main(mine.result(), embed)),

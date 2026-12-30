@@ -4,36 +4,8 @@
 #import "ctrl_stage_mac.h"
 #import "ctrl_guide_mac.h"
 
-enum { GV_PLAYER=200, GV_ROW=220, GV_CONNECT=280, GV_DONE, GV_HELP, GV_DETAILS };
-static NSString *const playerNamesKey = @"ControllerPlayerNames";
-static NSString *const playerHistoryKey = @"ControllerRecentNames";
-static NSArray *playerNames;
-static NSString *playerName(int player) {
-    if(!playerNames)playerNames=[NSUserDefaults.standardUserDefaults stringArrayForKey:playerNamesKey] ?: @[];
-    NSArray *names = playerNames;
-    return player>0 && player<=names.count ? names[player-1] : @"";
-}
-static void playerSetName(int player, NSString *name) {
-    if (player<1 || player>8) return;
-    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-    NSMutableArray *names=[[prefs stringArrayForKey:playerNamesKey] mutableCopy] ?: [NSMutableArray new];
-    while(names.count<8) [names addObject:@""];
-    names[player-1]=name ?: @"";
-    playerNames=[names copy]; [prefs setObject:playerNames forKey:playerNamesKey];
-    if (name.length) {
-        NSMutableArray *history=[[prefs stringArrayForKey:playerHistoryKey] mutableCopy] ?: [NSMutableArray new];
-        if (![history containsObject:name]) [history addObject:name];
-        while (history.count>32) [history removeObjectAtIndex:0];
-        [prefs setObject:history forKey:playerHistoryKey];
-    }
-}
-static void playerCycle(int player,int by) {
-    NSMutableArray *names=[NSMutableArray arrayWithObject:@""];
-    [names addObjectsFromArray:[NSUserDefaults.standardUserDefaults stringArrayForKey:playerHistoryKey] ?: @[]];
-    NSUInteger i=[names indexOfObject:playerName(player)];
-    playerSetName(player,names[((i==NSNotFound?0:i)+names.count+by)%names.count]);
-}
-static int playerModels(const ctrl_guide *g,CSPlayer out[8],NSMutableArray *keep,const void **owners) {
+enum { GV_CONTROLS=200, GV_CONNECT, GV_DETAILS, GV_SETUP };
+static int playerModels(const ctrl_guide *g,CSPlayer out[8],const void **owners) {
     int n=0; unsigned occupied=0;
     for (int p=1;p<=8;p++) {
         const cg_met *m=NULL;
@@ -42,14 +14,12 @@ static int playerModels(const ctrl_guide *g,CSPlayer out[8],NSMutableArray *keep
         if(!m) { occupied|=1u<<(p-1);out[n++]=(CSPlayer){.kind=g->missing[p-1],.seat=p,.age=2,.lost=YES};continue;}
         occupied|=1u<<(p-1);
         const cg_pad *d=&m->pad;
-        NSString *name=playerName(p); [keep addObject:name];
-        CSPlayer v={.kind=d->kind,.seat=p,.name=name,.keys=d->held,.row=m->row,.editing=m->edit,
-            .age=m->state==CG_NEW?-1:g->now-m->joined,.waiting=m->blocked,.lt=d->lt,.rt=d->rt,
+        CSPlayer v={.kind=d->kind,.seat=p,.keys=d->held,
+            .age=m->state==CG_NEW?-1:g->now-m->joined,.lt=d->lt,.rt=d->rt,
             .lx=d->axes[0]/32767.,.ly=-d->axes[1]/32767.,.rx=d->axes[2]/32767.,.ry=-d->axes[3]/32767.,
             .response=d->held?1:csUnit(1-(g->now-m->activity)/.19),
             .hold=m->done?csUnit((g->now-m->done)/.8):0,
-            .connectHold=m->bumper>0?m->direction*csUnit((g->now-m->bumper)/.8):0,
-            .reassign=m->top && cg_can_again(g)?csUnit(g->now-m->top):0};
+        };
         for(int j=0;j<4;j++) if(m->hit[j]) v.hit[j]=csUnit(1-(g->now-m->hit[j])/.19);
         owners[n]=m->who; out[n++]=v;
     }
@@ -74,7 +44,7 @@ static int playerModels(const ctrl_guide *g,CSPlayer out[8],NSMutableArray *keep
 - (void)refresh;
 @end
 @implementation PlayerCard {
-    int _n; CSPlayer _players[8]; const void *_owners[8]; NSMutableArray *_names;
+    int _n; CSPlayer _players[8]; const void *_owners[8];
     NSString *_announced;
 }
 - (void)layout {
@@ -92,40 +62,48 @@ static int playerModels(const ctrl_guide *g,CSPlayer out[8],NSMutableArray *keep
         _stage=[[CSStage alloc] initWithScale:2];
         _canvas=[[PlayerCanvas alloc] initWithFrame:self.bounds]; _canvas.wantsLayer=YES;
         [_canvas.layer addSublayer:_stage.root]; [self addSubview:_canvas]; self.needsLayout=YES;
-        _names=[NSMutableArray new];
     }
-    [_names removeAllObjects]; memset(_owners,0,sizeof _owners);
-    _n=playerModels(g,_players,_names,_owners);
-    int page=g->mode==CG_CONNECT?15:0;
+    memset(_owners,0,sizeof _owners);
+    _n=playerModels(g,_players,_owners);
+    int page=g->mode==CG_CONNECT?CG_CONNECT:CG_LINEUP;
     const CSPlayer *shown=_players;
-    if(g->mode==CG_TEST) for(int i=0;i<_n;i++) if(_owners[i]==g->owner) {shown=_players+i; page=5;}
+    if(g->mode==CG_TEST) for(int i=0;i<_n;i++) if(_owners[i]==g->owner) {shown=_players+i; page=CG_TEST;}
     _stage.radio=g->radio;
-    [_stage show:shown count:page==5?1:_n page:page time:g->now-g->began arrival:g->now-g->arrival start:g->sweep?g->now-g->sweep:-1];
+    [_stage show:shown count:page==CG_TEST?1:_n page:page time:g->now-g->began arrival:g->now-g->arrival start:g->sweep?g->now-g->sweep:-1];
 }
 - (void)drawRect:(NSRect)r { if(g->page)[super drawRect:r]; }
-- (NSString *)turns {
-    if(g->page) return [super turns];
-    pad_kind k=self.lead;
-    if(g->mode==CG_TEST)return @"Test any button. Hold the bottom button to finish or one shoulder button to connect a controller.";
-    if(g->mode==CG_CONNECT) {
-        NSArray *labels=@[@"Xbox",@"PlayStation",@"Switch Pro",@"Joy-Con",@"Switch 2 Pro",@"Joy-Con 2"];
-        return [NSString stringWithFormat:@"%@. Left or right to choose. Right button for %@. Bottom button to return.",labels[g->radio.focus],g->radio.focus?@"steps":@"Mac Bluetooth settings"];
-    }
-    if(k==PAD_KEYBOARD)return @"Turn on a controller. Use the arrow keys for help or Return to play.";
-    return [NSString stringWithFormat:@" Press %s for My player. Press %s to play.%@",pad_spoken(k,0,PG_X),pad_spoken(k,0,PG_PLUS),cg_can_again(g)?@" Hold the top button to change player order.":@""];
-}
 - (NSString *)spoken {
     if(g->page)return [super spoken];
-    NSMutableString *s=[NSMutableString stringWithString:self.turns];
-    for(int i=0;i<_n;i++) {
-        CSPlayer v=_players[i];
-        [s appendFormat:@" %s. ",cg_name_aloud(v.kind)];
-        if(v.age<0)[s appendString:v.connecting?@"Connecting.":@"Press any button."];
-        else [s appendFormat:@"Player %d %@. %@",v.seat,v.name?:@"",v.lost?@"Away.":v.editing?[self spotLabel:GV_ROW+5*i+v.row]:v.waiting?@"Waiting.":@""];
+    pad_kind k=self.lead;
+    if(g->mode==CG_TEST) {
+        cg_met const *m=NULL;
+        for(int i=0;i<CG_MET;i++)if(g->met[i].here && g->met[i].who==g->owner)m=&g->met[i];
+        if(m)k=m->pad.kind;
+        return [NSString stringWithFormat:@"Controls.%@ Hold %s to go back.",[self plays:k],pad_spoken(k,self.letters,PG_B)];
     }
-    if(g->mode==CG_CONNECT && g->radio.state==PAIR_READY)[s appendFormat:@" %s connected.",cg_name_aloud(g->radio.kind)];
-    if(g->radio.failed || g->radio.state==PAIR_FAILED)[s appendString:@" Click Connect in Mac Bluetooth settings or use a cable."];
-    if(g->air)[s appendFormat:@" %s.",cg_no_air[g->air-1]];
+    if(g->mode==CG_CONNECT) {
+        pair_display v=g->radio;
+        NSMutableString *s=[NSMutableString stringWithFormat:@"Connect a controller. %@. %s: ",csStatus(v),cg_cards[v.focus]];
+        if(!v.air && !v.count && !v.failed && v.state!=PAIR_FAILED && v.state!=PAIR_READY)[s appendFormat:@"%s. ",cg_hint[v.focus]];
+        [s appendFormat:@"%@. Press %s for more help, %s to go back.",csInstruction(v),pad_spoken(k,self.letters,PG_A),pad_spoken(k,self.letters,PG_B)];
+        if(v.setup)[s appendFormat:@" Press %s for one-time setup.",pad_spoken(k,self.letters,PG_Y)];
+        return s;
+    }
+    NSMutableArray *ready=[NSMutableArray new]; NSMutableString *s=[NSMutableString new];
+    if(!_n)[s appendString:@"Controllers. Turn on a controller."];
+    for(int i=0;i<_n;i++) {
+        CSPlayer p=_players[i]; NSString *kind=@(cg_name_aloud(p.kind));
+        if(p.lost)[s appendFormat:@"%@ disconnected, turn back on. ",kind];
+        else if(p.age<0)[s appendFormat:@"%@. %@. ",kind,p.connecting?@"Connecting":@"Press a button"];
+        else [ready addObject:kind];
+    }
+    if(ready.count) {
+        [s appendFormat:ready.count==1?@"%lu controller ready. %@.":@"%lu controllers ready. %@.",(unsigned long)ready.count,[ready componentsJoinedByString:@", "]];
+        [s appendFormat:@" Press %s for controls. Press %s to connect a controller. Press %s to play.",
+            pad_spoken(k,self.letters,PG_X),pad_spoken(k,self.letters,PG_Y),pad_spoken(k,self.letters,PG_A)];
+    }
+    if(g->air || g->radio.manual || g->radio.refresh || g->radio.failed || g->radio.state==PAIR_FAILED)
+        [s appendFormat:@" %@.",csInstruction(g->radio)];
     return s;
 }
 - (void)opened { [self refresh]; [self noted]; [self aloud:self.spoken]; _announced=self.spoken; }
@@ -137,42 +115,31 @@ static int playerModels(const ctrl_guide *g,CSPlayer out[8],NSMutableArray *keep
     if(help) { _announced=nil; [super changed]; return; }
     [self refresh];
     NSString *words=self.spoken;
+    BOOL notified=[self announceChanges];
     if(![_announced isEqual:words]) {
-        _announced=words; [self aloud:words]; NSAccessibilityPostNotification(self,NSAccessibilityLayoutChangedNotification);
+        _announced=words; if(!notified || g->mode)[self aloud:words]; NSAccessibilityPostNotification(self,NSAccessibilityLayoutChangedNotification);
     }
 }
 - (NSString *)spotLabel:(int)i {
-    if(i>=GV_CARD && i<GV_CARD+CG_WAYS && !g->page) {
-        int way=i-GV_CARD;
-        return [NSString stringWithFormat:@"%s. %s %@",cg_ways[way].name,cg_ways[way].aloud,
-            way>=4?@"until the lights move, then let go.":way==2?@"until the light flashes, then click Connect in Mac Bluetooth settings.":@"until the lights flash."];
-    }
-    if(i==GV_DETAILS)return g->radio.focus?@"Open steps":@"Open Mac Bluetooth settings";
-    if(i==GV_DONE)return @"Done";
-    if(i==GV_HELP)return @"Controller help";
-    if(i==GV_CONNECT)return @"Connect a controller";
-    if(i>=GV_ROW && i<GV_ROW+40)return @[@"Name",@"Player #",@"My controller",@"Connect a controller",@"Leave"][(i-GV_ROW)%5];
-    if(i>=GV_PLAYER && i<GV_PLAYER+8)return [NSString stringWithFormat:@"My player, P%d",_players[i-GV_PLAYER].seat];
+    if(i>=GV_CARD && i<GV_CARD+6)return @(cg_cards[i-GV_CARD]);
+    if(i==GV_DETAILS)return @"More help";
+    if(i==GV_SETUP)return @"One-time setup";
+    if(i==GV_CONTROLS)return @"Controls";
+    if(i==GV_CONNECT)return @"Connect";
     return [super spotLabel:i];
 }
 - (NSRect)spotRect:(int)i {
-    if(g->page && i<GV_PLAYER)return [super spotRect:i];
+    if(g->page)return [super spotRect:i];
     CGFloat k=NSWidth(self.bounds)/1920;
     NSRect r=NSMakeRect(0,0,1920,1080);
     if(i==GV_PLAY)r=NSMakeRect(980,850,940,230);
+    else if(i==GV_SETUP)r=NSMakeRect(96,961,1740,94);
     else if(i==GV_DETAILS)r=NSMakeRect(1340,789,510,90);
-    else if(i==GV_DONE)r=g->mode==CG_CONNECT?NSMakeRect(1340,880,300,100):NSMakeRect(1450,850,470,230);
-    else if(i==GV_HELP||i==GV_CONNECT)r=NSMakeRect(0,850,940,230);
-    else if(i>=GV_PLAYER && i<GV_ROW+40) {
-        int index=i<GV_ROW?i-GV_PLAYER:(i-GV_ROW)/5;
-        CSLayout l=csLayout(_n,index,NO);
-        r=NSMakeRect(l.left,l.y,l.w,l.h);
-        if(i>=GV_ROW) {
-            int row=(i-GV_ROW)%5;
-            r.origin.y+=(_n>4?(l.y?106:119):271)+row*(_n>4?52:84); r.size.height=_n>4?51:83;
-        }
-    } else if(i>=GV_CARD && i<GV_CARD+6) {
-        int col=(int[]){3,2,0,1,5,4}[i-GV_CARD]; r=NSMakeRect(96+284*col,240,284,565);
+    else if(i==GV_DONE)r=g->mode==CG_CONNECT?NSMakeRect(1340,880,480,80):NSMakeRect(1450,850,470,230);
+    else if(i==GV_CONTROLS)r=NSMakeRect(65,872,375,155);
+    else if(i==GV_CONNECT)r=NSMakeRect(450,872,424,155);
+    else if(i>=GV_CARD && i<GV_CARD+6) {
+        int col=i-GV_CARD; r=NSMakeRect(102+284*col+(col>=4?36:0),240,284,540);
     }
     return NSMakeRect(r.origin.x*k,r.origin.y*k,r.size.width*k,r.size.height*k);
 }
@@ -181,28 +148,23 @@ static int playerModels(const ctrl_guide *g,CSPlayer out[8],NSMutableArray *keep
     NSMutableArray *a=[NSMutableArray new];
     void (^add)(int)=^(int item){ GuideSpot *spot=[GuideSpot new];spot->card=self;spot->item=item;[a addObject:spot]; };
     add(-1);
-    if(g->mode==CG_TEST) { add(GV_CONNECT);add(GV_DONE); }
-    else {
-        if(g->mode==CG_CONNECT||!_n) for(int i=0;i<6;i++) add(GV_CARD+i);
-        else for(int i=0;i<_n;i++) if(_owners[i] && _players[i].age>=0) {
-            if(_players[i].editing) for(int j=0;j<CG_ROWS;j++)add(GV_ROW+5*i+j);
-            add(GV_PLAYER+i);
-        }
-        if(g->mode==CG_CONNECT)add(GV_DETAILS);
-        add(g->mode==CG_CONNECT?GV_DONE:GV_PLAY); add(GV_HELP);
+    if(g->mode==CG_TEST)add(GV_DONE);
+    else if(g->mode==CG_CONNECT) {
+        for(int i=0;i<6;i++)add(GV_CARD+i);
+        add(GV_DETAILS); add(GV_DONE); if(g->radio.setup)add(GV_SETUP);
+    } else {
+        BOOL live=NO, lost=NO;
+        for(int i=0;i<_n;i++) { lost|=_players[i].lost; live|=!_players[i].lost && _players[i].age>=0; }
+        if(live)add(GV_CONTROLS);
+        if(live || lost) { add(GV_CONNECT); add(GV_PLAY); }
     }
     return a;
 }
 - (int)itemAt:(NSPoint)p {
     if(g->page)return [super itemAt:p];
-    if(!g->mode && _n && NSPointInRect(p,[self spotRect:GV_HELP])) {
-        for(int i=0;i<_n;i++)if(_owners[i] && _players[i].age>=0 && _owners[i]==g->used)return GV_PLAYER+i;
-        for(int i=0;i<_n;i++)if(_owners[i] && _players[i].age>=0)return GV_PLAYER+i;
-    }
-    for(GuideSpot *s in self.accessibilityChildren) if(s->item>=0 && NSPointInRect(p,[self spotRect:s->item]))return s->item;
+    for(GuideSpot *s in self.accessibilityChildren)if(s->item>=0 && NSPointInRect(p,[self spotRect:s->item]))return s->item;
     return -1;
 }
-- (const void *)ownerAt:(int)i { return _owners[i]; }
 @end
 @interface PlayerScrim : BoxScrim @end
 @implementation PlayerScrim
@@ -216,8 +178,8 @@ static int playerModels(const ctrl_guide *g,CSPlayer out[8],NSMutableArray *keep
 @end
 static BoxScrim *players_view(NSRect bounds,const ctrl_guide *g,NSArray *symbols,int letters,void (^pick)(int)) {
     PlayerCard *c=[[PlayerCard alloc]initWithFrame:NSZeroRect]; c->g=g; c.symbols=symbols; c.letters=letters; c.picked=pick;
-    c.accessibilityElement=YES;c.accessibilityRole=NSAccessibilityGroupRole;c.accessibilityLabel=@"Controller guide";
+    c.accessibilityElement=YES;c.accessibilityRole=NSAccessibilityGroupRole;c.accessibilityLabel=@"Controllers";
     PlayerScrim *v=[[PlayerScrim alloc]initWithFrame:bounds];v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     v.wantsLayer=YES;v.layer.backgroundColor=csInk().CGColor;v.card=c;[v addSubview:c];[v place];
-    v.accessibilityElement=YES;v.accessibilityRole=NSAccessibilityGroupRole;v.accessibilityLabel=@"Controller guide";return v;
+    v.accessibilityElement=YES;v.accessibilityRole=NSAccessibilityGroupRole;v.accessibilityLabel=@"Controllers";return v;
 }

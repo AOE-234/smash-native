@@ -6,6 +6,7 @@ compiler's own: it wrote down every file it read, beside each object (gen/<game>
 own shaders never get one), the build switches (the Makefile and what it includes), the film and sound libraries, which are built without such notes, and the two files the game's own code is made with.
 Takes the place of the "find ... -newer" at the end of check_app.sh. Nothing is built; some 0.2 s."""
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -27,7 +28,9 @@ def main() -> int:
     engine = Path(sys.argv[1] if len(sys.argv) > 1 else "engine").resolve()
     host = engine / "dm/host"
     program = Path(sys.argv[2]) if len(sys.argv) > 2 else host / "gen" / GAME / "native"
-    files = {p for p in read_by_compiler(host) if p.is_file() and "gen" not in p.relative_to(engine).parts}
+    # Shared controller headers live beside the engine in tools/pair_helper.
+    files = {p for p in read_by_compiler(host) if "gen" not in Path(os.path.relpath(p, engine)).parts
+             and (p.is_file() or p.parent == engine.parent / "tools/pair_helper")}
     if len(files) < 200 or not program.is_file():
         print(f"FAIL sources: {len(files)} files in the compiler's notes, program {'there' if program.is_file() else 'missing'}: nothing is shown")
         return 1
@@ -41,7 +44,7 @@ def main() -> int:
         print(f"FAIL sources: named here and not there: {', '.join(gone)}")
         return 1
     built = program.stat().st_mtime
-    new = sorted(p.relative_to(engine).as_posix() for p in files if p.stat().st_mtime > built)
+    new = sorted(os.path.relpath(p, engine) for p in files if p.stat().st_mtime > built)
     if new:
         print(f"FAIL sources: {len(new)} newer than the program, which has to be built again: {', '.join(new[:6])}{' ...' if len(new) > 6 else ''}")
         return 1

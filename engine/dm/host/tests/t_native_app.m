@@ -22,7 +22,13 @@ static int test_raise(pid_t p) { printf("RAISED %d\n", p); fflush(stdout); retur
 #define RAISE_APP test_raise
 static int test_smash(pid_t p) { printf("ASKED %d\n", p); fflush(stdout); return !getenv("T_STRANGER"); }
 #define IS_SMASH test_smash
+// Exercise the default paths without consulting the signed-in user's folders.
+static NSArray<NSString *> *fixturePaths(NSSearchPathDirectory dir) {
+    return @[[ @(getenv("HOME")) stringByAppendingPathComponent:dir==NSPicturesDirectory ? @"Pictures" : @"Library/Application Support"]];
+}
+#define NSSearchPathForDirectoriesInDomains(dir,domain,expand) fixturePaths(dir)
 #include "../native_app.m"
+#undef NSSearchPathForDirectoriesInDomains
 #undef CFUserNotificationDisplayAlert
 extern char **environ;
 static int checks, fails;
@@ -33,7 +39,7 @@ static int start(NSArray<NSString *> *more) {   // the app opened once: its exit
     NSMutableDictionary<NSString *, NSString *> *env = [@{@"PATH": @"/usr/bin:/bin", @"HOME": in(@"nobody"), @"DM_ROOT": in(@"home"), @"DM_READ_AHEAD": @"0", @"DM_LOG_HERE": @"1", @"T_START": @"1"} mutableCopy];
     for (NSUInteger i = 0; i + 1 < more.count; i += 2) env[more[i]] = more[i + 1].length ? more[i + 1] : nil;   // "": without it
     char *e[32]; int n = 0; for (NSString *k in env) e[n++] = strdup([NSString stringWithFormat:@"%@=%@", k, env[k]].UTF8String); e[n] = NULL;
-    NSString *exe = in(@"app/program"), *out = in(@"out"); posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+    NSString *exe = in(env[@"T_TITLE"] ? @"Super Smash Bros. Ultimate.app/Contents/MacOS/Smash" : @"app/program"), *out = in(@"out"); posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, 1, out.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0600); posix_spawn_file_actions_adddup2(&fa, 1, 2);
     char *av[] = {(char *)exe.fileSystemRepresentation, NULL}; pid_t p; int st = -1; if (posix_spawn(&p, av[0], &fa, NULL, av, e)) return -1;
     waitpid(p, &st, 0); posix_spawn_file_actions_destroy(&fa); for (int i = 0; i < n; i++) free(e[i]);
@@ -130,12 +136,36 @@ int main(int argc, char **argv) { @autoreleasepool { NSSetUncaughtExceptionHandl
     if (getenv("T_FILES")) {   // as T_START, and how many files are open before, right after, and once the readers are done (20 s at most)
         int before = files_open(); dm_native_app(&argc, &argv); int most = files_open(), left = most; for (int i = 0; i < 2000 && (left = files_open()) > before; i++) usleep(10000);
         struct rlimit rl = {0}; getrlimit(RLIMIT_NOFILE, &rl); printf("FILES %d %d %d %d\n", before, most, left, rl.rlim_cur > INT_MAX ? INT_MAX : (int)rl.rlim_cur); return 0; }
+    if (getenv("T_TITLE")) {
+        dm_native_app(&argc,&argv);
+        NSString *home=@(getenv("HOME"));
+        NSString *root=[home stringByAppendingPathComponent:@"Library/Application Support/Smash"];
+        return !([NSProcessInfo.processInfo.processName isEqual:@"Super Smash Bros. Ultimate"] &&
+                 [@(getenv("DM_ROOT")) isEqual:root] &&
+                 [@(getenv("DM_SAVE")) isEqual:[root stringByAppendingPathComponent:@"Progress"]] &&
+                 [@(getenv("DM_TEMP")) isEqual:[root stringByAppendingPathComponent:@"Temporary"]] &&
+                 [@(getenv("DM_ALBUM_DIR")) isEqual:[home stringByAppendingPathComponent:@"Pictures/Smash"]]);
+    }
     if (getenv("T_START")) { dm_native_app(&argc, &argv); printf("HYBRID %s\n", getenv("DM_PSO_HYBRID") ?: "-"); mkdir(getenv("DM_SAVE"), 0755); return 0; }   // then the game's first mount makes the folder if it is missing (hle_fs.c)
     char tmp[1024]; snprintf(tmp, sizeof tmp, "%s/t_native_app.XXXXXX", getenv("TMPDIR") ?: "/tmp"); if (!mkdtemp(tmp)) return 2;
     g_root = @(tmp); NSFileManager *fm = NSFileManager.defaultManager; NSString *bundled = in(@"app/progress"), *mine = in(@"home/Progress"), *locked = in(@"app/progress/b/two.bin");
     write_to(in(@"app/progress/one.bin"), @"one"); write_to(locked, @"two"); write_to(in(@"app/progress/b/three.bin"), @"three");
     image(@"game/RomFS.img", 0); image(@"shaders/b-" DMSH_CHAIN ".img", 0); for (NSString *f in @[@"code/main.fixups.tsv", @"code/sdk.fixups.tsv", @"code/subsdk0.fixups.tsv", @"code/nro.tsv", @"shaders/shader_map.tsv"]) write_to(in([@"app" stringByAppendingPathComponent:f]), @"x");
     if (![fm copyItemAtPath:NSProcessInfo.processInfo.arguments[0] toPath:in(@"app/program") error:nil]) return 2;
+
+    NSString *bundle=in(@"Super Smash Bros. Ultimate.app/Contents");
+    NSDictionary *info=@{@"CFBundleName":@"Super Smash Bros. Ultimate", @"CFBundleDisplayName":@"Super Smash Bros. Ultimate",
+                         @"CFBundleExecutable":@"Smash", @"CFBundleIdentifier":@"local.player.smash", @"CFBundlePackageType":@"APPL"};
+    if (![fm createDirectoryAtPath:[bundle stringByAppendingPathComponent:@"MacOS"] withIntermediateDirectories:YES attributes:nil error:nil] ||
+        ![info writeToFile:[bundle stringByAppendingPathComponent:@"Info.plist"] atomically:YES] ||
+        ![fm copyItemAtPath:in(@"app/program") toPath:[bundle stringByAppendingPathComponent:@"MacOS/Smash"] error:nil] ||
+        ![fm copyItemAtPath:in(@"app") toPath:[bundle stringByAppendingPathComponent:@"Resources"] error:nil]) return 2;
+    NSString *support=in(@"nobody/Library/Application Support"), *existing=[support stringByAppendingPathComponent:@"Smash/Progress"];
+    write_to([existing stringByAppendingPathComponent:@"played.bin"],@"existing progress");
+    NSDictionary *original=look(existing);
+    CHECK(start(@[@"T_TITLE",@"1",@"DM_ROOT",@"",@"DM_LOG_HERE",@""])==0,"renamed app uses the original storage paths");
+    CHECK([look(existing) isEqual:original] && [[fm contentsOfDirectoryAtPath:support error:nil] isEqual:@[@"Smash"]] &&
+          [fm fileExistsAtPath:[support stringByAppendingPathComponent:@"Smash/last run.log"]],"no new save tree or other log location");
 
     // The copy fails (here a file that cannot be read; a full disk ends the same call the same way)
     chmod(locked.fileSystemRepresentation, 0);

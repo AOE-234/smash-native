@@ -2,7 +2,7 @@
 // its parts and how it plays, then main goes on as in any run. A switch already in the environment stays as it is, for test runs.
 //
 // Contents/Resources: code (the loader's tables; the code itself is in the program), game/RomFS.img, game/html (the help pages), addons, font, guide (the controller guide's pictures), shaders (finished GPU code), graphics (finished pipelines), progress (a copy of the
-// player's progress, used only when there is none yet). ~/Library/Application Support/<the app's name>: Progress, and what a run writes.
+// player's progress, used only when there is none yet). ~/Library/Application Support/Smash: Progress, and what a run writes.
 #if defined(DM_EMBED)
 #import <AppKit/AppKit.h>
 #include "../gfx/nvn/dmsh_chain.h"
@@ -134,8 +134,13 @@ void dm_native_app(int *argc, char ***argv);
 void dm_native_app(int *argc, char ***argv) {
     if (*argc >= 2 && strncmp((*argv)[1], "-psn", 4)) return;   // a run given its folder by hand
     @autoreleasepool {
-        NSFileManager *fm = NSFileManager.defaultManager; NSString *res = NSBundle.mainBundle.resourcePath, *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleName"] ?: @"Smash";
-        NSString *home = getenv("DM_ROOT") ? @(getenv("DM_ROOT")) : [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:name];
+        NSFileManager *fm = NSFileManager.defaultManager; NSString *res = NSBundle.mainBundle.resourcePath;
+        NSString *title = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+        if (title.length) NSProcessInfo.processInfo.processName = title;
+        // The installed data predates the display name. The lock, logs and
+        // temporary files must stay beside the very same Progress directory.
+        NSString *const dataFolder = @"Smash";
+        NSString *home = getenv("DM_ROOT") ? @(getenv("DM_ROOT")) : [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:dataFolder];
         NSString *progress = [home stringByAppendingPathComponent:@"Progress"], *temp = [home stringByAppendingPathComponent:@"Temporary"];
         [fm createDirectoryAtPath:temp withIntermediateDirectories:YES attributes:nil error:nil];
         if (!getenv("DM_SAVE")) {   // what would end the game later without a word
@@ -159,7 +164,7 @@ void dm_native_app(int *argc, char ***argv) {
         put("DM_ROOT", home); put("DM_SAVE", progress); put("DM_TEMP", temp);
         put("DM_ROMFS", [res stringByAppendingPathComponent:@"game/RomFS.img"]); put("DM_AOC_DIR", [res stringByAppendingPathComponent:@"addons"]); put("DM_FONT_DIR", [res stringByAppendingPathComponent:@"font"]);
         put("DM_HTML", [res stringByAppendingPathComponent:@"game/html"]);   // the game's own help pages
-        put("DM_ALBUM_DIR", [[NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:name] stringByStandardizingPath]);   // Take Screenshot
+        put("DM_ALBUM_DIR", [[NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:dataFolder] stringByStandardizingPath]);   // Take Screenshot
         put("DM_MSL_DIR", [res stringByAppendingPathComponent:@"shaders"]); put("DM_NVN_SHMAP", [res stringByAppendingPathComponent:@"shaders/shader_map.tsv"]);
         NSString *g = [res stringByAppendingPathComponent:@"graphics"];
         put("DM_PSO_BUNDLE", g); put("DM_BAKED", [g stringByAppendingPathComponent:@"baked.bin"]); put("DM_SKELETONS", [g stringByAppendingPathComponent:@"skeletons.bin"]); put("DM_COPIES", [g stringByAppendingPathComponent:@"copies.tsv"]); put("DM_PSO_MANIFEST", [g stringByAppendingPathComponent:@"pipelines.tsv"]); put("DM_HOST_PSO", [g stringByAppendingPathComponent:@"player.bin"]);

@@ -6,7 +6,13 @@ int main(void) {
     pair_queue q={0};
 #define FIND(n) pair_found(&q,n,5,2,0,0,PAD_XBOX,1)
     CHECK(!FIND(1)); pair_enable(&q,1,0); q.scan++;
-    CHECK(!pair_found(&q,1,5,2,1,0,PAD_XBOX,1));
+    pair_device *known=pair_found(&q,1,5,2,1,0,PAD_PS4,1);
+    CHECK(known && known->paired && known->state==PAIR_QUEUED);
+    pair_scan_done(&q,0); CHECK(!pair_next(&q) && !pair_find(&q,1));
+    CHECK(!pair_found(&q,1,5,2,1,1,PAD_PS4,1));
+    CHECK(!pair_found(&q,1,5,0x22,1,0,PAD_PS4,1));
+    CHECK(!pair_found(&q,1,5,0x31,1,0,PAD_PS4,1));
+    CHECK(!pair_found(&q,1,4,2,1,0,PAD_PS4,1));
     CHECK(!pair_found(&q,2,5,1,0,1,PAD_XBOX,1));
     CHECK(!pair_found(&q,3,4,1,0,0,PAD_XBOX,1));
     CHECK(!pair_found(&q,4,5,0x12,0,0,PAD_XBOX,1));

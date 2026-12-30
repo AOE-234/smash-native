@@ -39,11 +39,6 @@ parts = [
     cut('static int kbd_slot_of(', 'static void kbd_slot_leave('),
     cut('static void pads_reassign(', 'static void pads_start('),
 ]
-# Exercise the guide's real name keyboard routing, omitting only the AppKit view.
-from pathlib import Path
-front = s; s = Path(sys.argv[1]).with_name("ctrl_actions_mac.h").read_text()
-parts.append(cut('static void guide_end(void) {', '    NSMutableArray *symbols=') + '}\n')
-s = front
 open(sys.argv[2], 'w', encoding='utf-8').write('\n'.join(parts))
 open(sys.argv[3], 'w', encoding='utf-8').write(cut('@interface DmShotOverlay', '@interface DmShotTarget'))
 open(sys.argv[4], 'w', encoding='utf-8').write(cut('            // A game opened from a fullscreen app starts', '        }'))

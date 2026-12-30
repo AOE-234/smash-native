@@ -1,6 +1,6 @@
 #!/bin/zsh
 # tools/short_start.sh <app>: one short start of a finished app, some 2 minutes, silent, in a folder of its own: does it come up whole and reach the title screen? ONLY WHEN THE PLAYER IS AWAY; the game is seen on the screen.
-#   <app>: one packed under build/, or app/Smash.app (also from a working copy). His own copy in Desktop/Games is refused: app/Smash.app holds the same bytes
+#   <app>: one packed under build/, or the copy in app/ (also from a working copy). His own copy in Desktop/Games is refused: the copy in app/ holds the same bytes
 # It starts only after 30 minutes without a key, the mouse or the trackpad, with no controller connected (nobody can ask macOS when one was last touched; most turn themselves off sooner), no film or call, no game open, the
 # screen not locked, on the charger, and both locks free. It ends at the first key, pointer move, controller (one that connects, or a button) or film: exit code 4, and that says nothing about the app.
 # PASS needs all of it: 300 pictures, the title screen by its picture, "83 of 83 files", "0 not there" with nothing missing at a draw, no red line, an end by itself when asked, no crash report. Exit code 0 PASS, 1 FAIL, 2 not started
@@ -11,9 +11,9 @@ TRY=0; INSIDE=0; [ "$1" = --try ] && { TRY=1; shift; }; [ "$1" = --inside ] && {
 if [ "$1" = --clean ]; then E="$2"; source "$E/state" && [ -n "$who" ] && guard_stop "$who"; [ -n "$(other_games)" ] || rmdir "$LOCK" 2> /dev/null; echo done > "$E/undo/done"; exit; fi   # (the watcher calls it when this script was cut off without a word)
 [ $# = 1 ] && [ -x "$1/Contents/MacOS/Smash" ] || { sed -n 2,8p "$SELF"; exit 2; }; A="${1:A}"
 if [ $TRY = 1 ]; then [ "$(plutil -extract CFBundleIdentifier raw "$A/Contents/Info.plist" 2> /dev/null)" = toy ] || { echo "--try takes only a stand-in"; exit 2; }
-else [[ "$A" == "$P/build/"* || "$A" == "$P/app/Smash.app" ]] || { echo "NOT STARTED: only an app under build/, or app/Smash.app"; exit 2; }; fi
+else [[ "$A" == "$P/build/"* || "$A" == "$P/app/Smash.app" || "$A" == "$P/app/$SMASH_TITLE.app" ]] || { echo "NOT STARTED: only an app under build/, or the copy in app/"; exit 2; }; fi
 pads() { hidutil list 2> /dev/null | awk '($4 == 1 && ($5 == 4 || $5 == 5 || $5 == 8)) {print $1, $2}' | sort -u; }
-crashes() { ls "$HOME/Library/Logs/DiagnosticReports" | grep -E '^Smash.*\.(ips|crash)$' | sort; }
+crashes() { ls "$HOME/Library/Logs/DiagnosticReports" | grep -E '^(Smash|Super Smash Bros\. Ultimate).*\.(ips|crash)$' | sort; }
 may_start() {
   local n g; local -a no; g="$(guard_free 2>&1)" || no+=("$g"); g="$(other_games)"; [ -z "$g" ] || no+=("a Smash is open: ${g//$'\n'/, }")
   if [ $TRY = 0 ]; then
@@ -27,7 +27,7 @@ if [ $INSIDE = 0 ]; then
   mkdir -p "$TOP" || exit 2; [ $TRY = 1 ] || [ "$H" -nt "$T/live_helper.swift" ] || DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc -O -o "$H" "$T/live_helper.swift" || exit 2
   no="$(may_start)" || { echo "NOT STARTED:"; echo "$no"; exit 2; }; E="$TOP/$(date +%m%d-%H%M%S)-$$"; mkdir -p "$E/undo" || exit 2
   [ $TRY = 1 ] && exec "$SELF" --try --inside "$E" "$A"
-  exec "${P:h}/prev Pan Fix/tools/build-lock.zsh" --exclusive --wait 900 -- "$SELF" --inside "$E" "$A"
+  exec "$HOME/bin/build-lock.zsh" --exclusive --wait 900 -- "$SELF" --inside "$E" "$A"
 fi
 
 typeset -a bad; slow=1; [ $TRY = 1 ] && slow=0.1   # (a stand-in needs no time)

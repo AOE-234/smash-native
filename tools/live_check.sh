@@ -13,12 +13,13 @@
 # Everything it saw: build/runs/live-26dec/<time>/, first RESULTS.txt. It deletes nothing: the folders of its games and build/scan-test are named at the end.
 # Exit code: 0 all passed; 1 something failed; 2 not started; 3 nothing failed, but something was not checked; 4 ended by real input, a button of a controller, a film, a call or a game of his; 130, 143 ended by a signal
 SELF="${0:A}"; W="${0:A:h:h}"; cd "$W" || exit 2; T="$W/tools"; MAIN="$W"; [ "${W:h:t}" = build ] && [ -d "${W:h:h}/app" ] && MAIN="${W:h:h}"; PY="$W/.venv/bin/python"; zmodload zsh/datetime
-BUILDLOCK="${MAIN:h}/prev Pan Fix/tools/build-lock.zsh"; SHIPPED=81436e6de855560b00a06eaa66fcd37e42247749
-# LIVE_ROOT: only a Smash in there is ever opened, pressed or ended. In a working copy (build/<name>) all of it, with its clone of the app of 24 Dec; in the project itself only build/, never app/Smash.app, and
-# the app of 24 Dec is a clone of the backup
-NEW="$W/build/app-small/Smash.app"; if [ "$MAIN" = "$W" ]; then export LIVE_ROOT="$W/build"; OLD="$W/build/live-old/Smash.app"; else export LIVE_ROOT="$W"; OLD="$W/app/Smash.app"; fi
+BUILDLOCK="$HOME/bin/build-lock.zsh"; SHIPPED=cd50741f7f15d9b7b2b326e146b10a41420337eb
+# Both test bundles stay under build/, including the clone of the retained backup.
+source "$T/run_guard.sh" || exit 2
+export LIVE_ROOT="$W/build"
+NEW="$(smash_bundle "$W/build/app-small")"; OLD="$W/build/live-before-menus/Smash.app"
 IDLE=600; TOP="$W/build/runs/live-26dec"; H="$TOP/live_helper"
-source "$T/run_guard.sh"; setopt no_monitor
+setopt no_monitor
 
 # ---- putting right. What has to be undone stands in a file of <run>/undo, so that another process can do it when this one was cut off. An empty file: done
 helper() { "$H" "$@"; }
@@ -66,12 +67,12 @@ may_start() {   # says why not. Asked before the wait for the build lock, and ag
   g="$(helper games)"; [ -z "$g" ] || no+=("a game is open: ${g//$'\n'/, }"); g="$(guard_free 2>&1)" || no+=("$g")   # (his Smash, a Windows game, a film or a call)
   locks=("$MAIN/build/GAME-LOCK" "$W/build/GAME-LOCK"); for g in "${(@u)locks}"; do [ -e "$g" ] && no+=("$g is taken"); done
   n=$(df -g "$W" | awk 'END {print $4}'); [ "$n" -ge 100 ] || no+=("only $n GB free"); [ -x "$NEW/Contents/MacOS/Smash" ] || no+=("there is no build/app-small")
-  [ "$(shasum "$OLD/Contents/MacOS/Smash" | cut -c1-40)" = $SHIPPED ] || no+=("${OLD#$W/} is not the app of 24 Dec")
+  [ "$(shasum "$OLD/Contents/MacOS/Smash" | cut -c1-40)" = $SHIPPED ] || no+=("${OLD#$W/} is not the before-menus backup")
   [ $#no = 0 ] && return 0; echo "${(F)no}"; return 1
 }
 if [ $INSIDE = 0 ]; then
   mkdir -p "$TOP" || exit 2; [ "$H" -nt "$T/live_helper.swift" ] || DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc -O -o "$H" "$T/live_helper.swift" || { echo "NOT STARTED: the helper does not build"; exit 2; }
-  [ -d "$OLD" ] || [ "$MAIN" != "$W" ] || { mkdir -p "${OLD:h}" && cp -Rcp "$MAIN/build/app-backup-2026-12-26/Smash.app" "${OLD:h}/"; } || { echo "NOT STARTED: no clone of the app of 24 Dec"; exit 2; }
+  [ -d "$OLD" ] || { mkdir -p "${OLD:h}" && cp -Rcp "$MAIN/build/app-backup-before-menus/Smash.app" "${OLD:h}/"; } || { echo "NOT STARTED: no clone of the before-menus backup"; exit 2; }
   if [ $DRY = 0 ]; then no="$(may_start)" || { echo "NOT STARTED:"; echo "$no"; exit 2; }; fi
   E="$TOP/$(date +%m%d-%H%M%S)$([ $DRY = 1 ] && echo "-dry${TRY:+-$TRY}")"; mkdir -p "$E/undo" || exit 2
   [ $DRY = 1 ] && exec "$SELF" --inside "$E" "$args[@]"
@@ -81,7 +82,7 @@ fi
 # ---- the run
 why=""; typeset -A said; order=(); left=(); began=$EPOCHSECONDS
 result() { said[$1]="$2"; order+=("$1"); note "$2  $1: $3"; printf '%-12s %s: %s\n' "$2" "$1" "$3" >> "$E/RESULTS.txt"; }
-crashes() { ls "$HOME/Library/Logs/DiagnosticReports" 2> /dev/null | grep -iE '^Smash' | sort; }
+crashes() { ls "$HOME/Library/Logs/DiagnosticReports" 2> /dev/null | grep -iE '^(Smash|Super Smash Bros\. Ultimate)' | sort; }
 children() {   # what this script still has running, by zsh's own list of its jobs: one that has ended is not on it, so no number can mean another process
   local s x; for s in $jobstates; do for x in ${(s.:.)s}; do [[ "$x" == <->=running* ]] && [ "${x%%=*}" != "$WATCH" ] && [ "${x%%=*}" != "$COMPARE" ] && echo "${x%%=*}"; done; done
 }
@@ -135,13 +136,16 @@ quit() { key cmd-q && within 12 gone; }
 
 # ---- e
 step_e() {
-  local n d S="$W/build/scan-test/${E:t}"; local -A t; mkdir -p "$S" && slow cp -Rc "$OLD" "$S/" || { result "e first start" "NOT CHECKED" "the copy could not be made"; return; }; left+=("$S")
+  local n d testapp S="$W/build/scan-test/${E:t}"; local -A t; mkdir -p "$S" && slow cp -Rc "$OLD" "$S/" || { result "e first start" "NOT CHECKED" "the copy could not be made"; return; }; left+=("$S")
+  testapp="$S/Smash.app"
   for n in first again swapped; do
     if [ $n = swapped ]; then
+      mv "$testapp" "$S/$SMASH_TITLE.app" || return 1
+      testapp="$S/$SMASH_TITLE.app"
       PROGRAM="$NEW/Contents/MacOS/Smash" slow "$T/make_app.sh" "$S" > "$E/e-swap.log" 2>&1 || { result "e first start" FAIL "the new files could not be put in: $(tail -1 "$E/e-swap.log")"; return; }
-      n="$(slow diff -rq "$OLD" "$S/Smash.app" -x game -x graphics | sed -E 's/^Files .*Contents\/(.*) and .*/\1/' | tr '\n' ' ')"; note "put in: $n"; echo "$n" > "$E/e-put-in.txt"; n=swapped   # (to be: _CodeSignature/CodeResources, MacOS/Smash, the shader library)
+      n="$(slow diff -rq "$OLD" "$testapp" -x game -x graphics | sed -E 's/^Files .*Contents\/(.*) and .*/\1/' | tr '\n' ' ')"; note "put in: $n"; echo "$n" > "$E/e-put-in.txt"; n=swapped   # (to be: _CodeSignature/CodeResources, MacOS/Smash, the shader library)
     fi
-    start "$S/Smash.app" 240 || { result "e first start" FAIL "$n: it did not start within 240 s"; return; }; t[$n]=$took; rest 8; over "e-$n" || return
+    start "$testapp" 240 || { result "e first start" FAIL "$n: it did not start within 240 s"; return; }; t[$n]=$took; rest 8; over "e-$n" || return
   done
   d="the shipped app fresh $t[first] s, again $t[again] s, with the new program and shader library put in $t[swapped] s"
   if (( t[first] < 15 )); then result "e first start" "NOT CHECKED" "macOS made no long check of the fresh copy either, so this says nothing: $d"

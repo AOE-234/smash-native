@@ -106,3 +106,4 @@
 136	t_fs_orders	the folder that somebody put in the work folder's place was touched	a folder put in the work folder's place while Smash ran was cleared, or published as the save
 137	t_fs_orders	the folder that somebody put in an old start copy's place is gone	an old start copy was deleted without a second look after its renaming
 138	t_native_app	a note with a line of a log in it stays	a personal note with one pasted line of a log was taken for a log and replaced
+139	t_ctrl_pair	known && known->paired && known->state==PAIR_QUEUED	a returning classic gamepad in pairing mode was skipped because it was saved

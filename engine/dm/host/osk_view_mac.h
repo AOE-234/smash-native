@@ -177,8 +177,7 @@ enum { OSK_VIEW_UNIT = 76, OSK_VIEW_ROW = 60, OSK_VIEW_PAD = 28, OSK_VIEW_FIELD 
 }
 - (NSArray<NSArray *> *)hints {
     if (self.hand == PAD_KEYBOARD) return @[@[@(BOX_X), @"Delete"], @[@[@(BOX_L), @(BOX_R)], @"Cursor"], @[@(BOX_PLUS), @"Done"], @[@(BOX_MINUS), @"Cancel"]];
-    int del = q->swap ? BOX_Y : BOX_X, space = q->swap ? BOX_X : BOX_Y;
-    return @[@[@(BOX_A), @"Type"], @[q->len ? @[@(BOX_B), @(del)] : @(del), @"Delete"], @[@(space), @"Space"], @[@(BOX_LS), @"Shift"], @[@[@(BOX_L), @(BOX_R)], @"Cursor"], @[@(BOX_PLUS), @"Done"],
+    return @[@[@(BOX_A), @"Type"], @[q->len ? @[@(BOX_B), @(BOX_X)] : @(BOX_X), @"Delete"], @[@(BOX_Y), @"Space"], @[@(BOX_LS), @"Shift"], @[@[@(BOX_L), @(BOX_R)], @"Cursor"], @[@(BOX_PLUS), @"Done"],
              @[q->len ? @(BOX_MINUS) : @[@(BOX_B), @(BOX_MINUS)], @"Cancel"]];
 }
 - (void)drawRect:(NSRect)dirty {

@@ -83,14 +83,13 @@ static void t_click(void) {
 }
 // X and B delete, by what is printed: an Xbox pad's X is where Smash reads Y
 static void t_delete(void) {
-    for (int swap = 0; swap < 2; swap++) {
-        const uint64_t x = swap ? DM_BTN_Y : DM_BTN_X, y = swap ? DM_BTN_X : DM_BTN_Y;
-        fresh(); osk_labels(&q, swap); for (int i = 0; i < 6; i++) osk_insert(&q, 'a'); tap(x); CHECK(is("aaaaa"), "X deletes (swap %d)", swap); tap(DM_BTN_B); CHECK(is("aaaa"), "and B"); tap(y); CHECK(is("aaaa "), "Y types a space"); tap(x | DM_BTN_B); CHECK(is("aaaa"), "both at once delete one");
-        hold(x, still, 3000); CHECK(q.phase == OSK_OPEN && !q.len, "a held X empties it and stops"); at(0, still); tap(x); tap(x); CHECK(q.phase == OSK_OPEN, "X never cancels");
-        osk_insert(&q, 'a'); hold(DM_BTN_B, still, 3000); CHECK(q.phase == OSK_OPEN && !q.len, "a held B empties it and stops"); at(0, still); CHECK(tap(DM_BTN_B) == OSK_IDLE && !q.ok, "a new B on nothing cancels"); osk_labels(&q, 0);
-    }
-    // The other controller picked up while X is held: deleting does not turn into typing spaces
-    fresh(); for (int i = 0; i < 9; i++) osk_insert(&q, 'a'); at(DM_BTN_X, still); osk_labels(&q, 1); hold(DM_BTN_X, still, 1000); CHECK(is("aaaaaaaa"), "held across the change it does nothing more"); at(0, still); tap(DM_BTN_X); CHECK(is("aaaaaaaa "), "a new press is by the new letters"); osk_labels(&q, 0);
+    fresh(); for (int i = 0; i < 6; i++) osk_insert(&q, 'a');
+    tap(DM_BTN_X); CHECK(is("aaaaa"), "Smash X deletes"); tap(DM_BTN_B); CHECK(is("aaaa"), "and B");
+    tap(DM_BTN_Y); CHECK(is("aaaa "), "Smash Y types a space"); tap(DM_BTN_X | DM_BTN_B); CHECK(is("aaaa"), "both at once delete one");
+    hold(DM_BTN_X, still, 3000); CHECK(q.phase == OSK_OPEN && !q.len, "a held X empties it and stops"); at(0, still);
+    tap(DM_BTN_X); tap(DM_BTN_X); CHECK(q.phase == OSK_OPEN, "X never cancels");
+    osk_insert(&q, 'a'); hold(DM_BTN_B, still, 3000); CHECK(q.phase == OSK_OPEN && !q.len, "a held B empties it and stops"); at(0, still);
+    CHECK(tap(DM_BTN_B) == OSK_IDLE && !q.ok, "a new B on nothing cancels");
     // Faster after a second: delete and the caret, not the keys
     fresh(); for (int i = 0; i < 200; i++) osk_insert(&q, 'a'); at(DM_BTN_X, still); hold(DM_BTN_X, still, 984); int n = q.len; hold(DM_BTN_X, still, 960); CHECK(n - q.len >= 18 && n - q.len <= 22, "%d in the second after the first", n - q.len); CHECK(200 - n <= 11, "%d in the first", 200 - n);
     at(0, still); at(DM_BTN_L, still); hold(DM_BTN_L, still, 984); n = q.caret; hold(DM_BTN_L, still, 960); CHECK(n - q.caret >= 18, "the caret too"); at(0, still); fresh(); at(DM_BTN_A, still); hold(DM_BTN_A, still, 984); n = q.len; hold(DM_BTN_A, still, 960); CHECK(q.len - n <= 14, "letters keep their pace");

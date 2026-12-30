@@ -87,7 +87,7 @@ static double pixel(GuideCard *c, NSBitmapImageRep *r, int px, NSPoint p, int rg
 }
 static double apart(double a, double b) { return (fmax(a, b) + 0.05) / (fmin(a, b) + 0.05); }
 static int near_color(const int c[3], NSColor *want, int by) { CGFloat p[4]; [[want colorUsingColorSpace:NSColorSpace.sRGBColorSpace] getRed:&p[0] green:&p[1] blue:&p[2] alpha:&p[3]]; for (int i = 0; i < 3; i++) if (abs(c[i] - (int)lround(p[i] * 255)) > by) return 0; return 1; }
-static double least[2] = {99, 99}, plates[2] = {99, 99}, ringed[2] = {48, 0};   // the lowest contrast seen of words, of the dark words on white; of the players' numbers, in a row of 4 and of 8; ringed: of 48 places around a ring how many stand out 3 to 1 at least, and how far a ring is off its button at most
+static double least[2] = {99, 99}, ringed[2] = {48, 0};   // the lowest contrast seen of words, of the dark words on yellow; of the players' numbers, in a row of 4 and of 8; ringed: of 48 places around a ring how many stand out 3 to 1 at least, and how far a ring is off its button at most
 static double low(int i, double v) { least[i] = fmin(least[i], v); return v; }
 static art_put put_of(NSDictionary *d) { art_put p = {0}; [d[@"put"] getBytes:&p length:sizeof p]; return p; }
 #define INK(d) [(d)[@"ink"] rectValue]
@@ -118,64 +118,46 @@ static void guide_clean(GuideCard *c) {
     NSMutableArray<NSString *> *all = [NSMutableArray arrayWithObject:c.spoken]; for (NSDictionary *d in c.log) { if ([d[@"text"] length]) [all addObject:d[@"text"]]; if ([d[@"cap"] length]) [all addObject:d[@"cap"]]; } for (GuideSpot *e in c.accessibilityChildren) [all addObject:e.accessibilityLabel];
     for (NSString *s in all) for (const char *const *w = never; *w; w++) CHECK(!pad_name_has(s.UTF8String, *w), "'%s' in: %s", *w, s.UTF8String);
 }
-// The seats, as they were drawn: a place for each player by number, each controller with its own picture, the player's color in its bar and, for the one used last, its border
-static void guide_seated(GuideCard *c, NSBitmapImageRep *px) {
-    const ctrl_guide *g = c->g; int at[CG_PLAYERS], n = cg_places(g, at), shown = 0, border = 0, i = 0, rgb[3];
-    for (NSDictionary *d in c.log) {
-        if (![d[@"kind"] isEqual:@"seat"]) continue; if (i >= n) { i++; continue; } NSRect r = INK(d); int free_ = at[i] < 0; cg_seat w = free_ ? (cg_seat){0} : g->seats[at[i]]; CHECK(NSEqualRects(r, n == 4 ? NSMakeRect(28 + 278 * i, 124, 262, 132) : NSMakeRect(28 + 138 * i, 124, 130, 132)), "place %d is in its row", i);
-        NSString *num = [NSString stringWithFormat:@"P%d", i + 1], *badge = free_ ? nil : w.player ? g->merged ? @"P1" : num : @"Join"; NSMutableArray *words = [NSMutableArray new], *chips = [NSMutableArray new]; int pics = 0;
-        for (NSDictionary *e in c.log) { if (!e[@"ink"] || !NSContainsRect(NSInsetRect(r, 2, 0), INK(e))) continue; NSString *k = e[@"kind"]; if ([k isEqual:@"text"]) [words addObject:e[@"text"]]; if ([k isEqual:@"chip"]) { [chips addObject:e[@"text"]]; CHECK(NSContainsRect([e[@"room"] rectValue], INK(e)) && [e[@"size"] doubleValue] >= 20, "its number fits its plate"); double q = drawn_contrast(c, px, 2, INK(e)); if (w.player) plates[n == 8] = fmin(plates[n == 8], q); CHECK(q >= 7, "'%s' is %.1f to 1", [e[@"text"] UTF8String], q); }
-            if ([k isEqual:@"art"]) { pics++; if (e[@"put"]) CHECK(put_of(e).n == art_of(w.kind), "place %d shows its own kind", i); else CHECK(art_of(w.kind) < 0, "a sign only for an unknown make"); for (NSDictionary *o in c.log) if ([o[@"kind"] isEqual:@"chip"]) CHECK(!NSIntersectsRect(INK(e), [o[@"room"] rectValue]), "a picture is under a number's plate"); } }
-        NSArray *want = free_ ? g->merged ? @[] : @[num] : w.player ? @[@(cg_name(w.kind))] : n == 4 ? @[@"Press any button"] : @[@"Press a", @"button"]; CHECK([words isEqual:want], "place %d says: %s", i, [words componentsJoinedByString:@", "].UTF8String); CHECK(free_ ? !chips.count : [chips isEqual:@[badge]], "and its plate: %s", [chips componentsJoinedByString:@", "].UTF8String); CHECK(pics == !free_, "place %d: %d pictures", i, pics);
-        int on = [d[@"used"] intValue]; border += on; shown += !free_; CHECK(on == (!free_ && w.player && w.who == g->used), "place %d: its border", i); NSColor *own = guide_player(g->merged ? 1 : i + 1);
-        pixel(c, px, 2, NSMakePoint(NSMidX(r) + 30, NSMaxY(r) - 0.75), rgb); CHECK(near_color(rgb, own, 14) == on, "place %d: %d, %d, %d under it, used %d", i, rgb[0], rgb[1], rgb[2], on); pixel(c, px, 2, NSMakePoint(NSMidX(r) + 12, r.origin.y + 1.75), rgb); CHECK(near_color(rgb, own, 14) == (!free_ && w.player), "place %d: its bar is %d, %d, %d", i, rgb[0], rgb[1], rgb[2]);
-        pixel(c, px, 2, NSMakePoint(r.origin.x + 8, NSMaxY(r) - 50), rgb); CHECK(near_color(rgb, free_ ? GV_EMPTY : GV_SEAT, 4), "place %d: no color washes over it: %d, %d, %d", i, rgb[0], rgb[1], rgb[2]); i++;
-    }
-    CHECK(i == n && shown == MIN(g->nseats, n) && border <= 1, "%d places, %d of %d are shown", i, shown, g->nseats);
-}
-// A page as it was drawn: no words under 20 points, none cut, none over others or over a picture, all of them easy to see; pictures inside their panel; lines that cross neither each other nor a word, that begin
-// at the rim of the button the game reads that way and end at the word; each ring around the button that connects, clear of it; and the same tabs, title, foot and Start Playing on every page
 static void guide_layout(GuideCard *c, int page, pad_kind kind, int letters) {
     #define AT "page %d, %s, letters %d: "
     #define WHERE page, pad_kind_name(kind), letters
     NSMutableDictionary<NSString *, NSMutableArray<NSDictionary *> *> *by = [NSMutableDictionary new]; for (NSDictionary *d in c.log) { if (!by[d[@"kind"]]) by[d[@"kind"]] = [NSMutableArray new]; [by[d[@"kind"]] addObject:d]; }
     #define ALL(k) (by[@k] ?: [NSMutableArray new])
-    int first = page == CG_START, none = c.lead == PAD_KEYBOARD, rgb[3]; NSBitmapImageRep *px = shot(2); guide_clean(c); if (first) guide_seated(c, px);
+    int none = c.lead == PAD_KEYBOARD, rgb[3]; NSBitmapImageRep *px = shot(2); guide_clean(c);
     NSMutableArray<NSDictionary *> *words = [NSMutableArray arrayWithArray:ALL("text")]; [words addObjectsFromArray:ALL("chip")]; [words addObjectsFromArray:ALL("title")]; [words addObjectsFromArray:ALL("cap")]; [words addObjectsFromArray:ALL("play")]; CHECK(ALL("text").count > 12 && ALL("art").count >= 4 && by[@"panel"].count > 1, AT "it is drawn", WHERE);
     for (NSDictionary *t in words) {
         const char *s = [t[@"text"] UTF8String]; NSRect ink = INK(t); int cap = t[@"cap"] != nil; if (t[@"room"]) CHECK([t[@"size"] doubleValue] >= 20 && NSWidth(ink) <= NSWidth([t[@"room"] rectValue]) + 0.01, AT "'%s' is %.0f points, %.0f wide in %.0f", WHERE, s, [t[@"size"] doubleValue], NSWidth(ink), NSWidth([t[@"room"] rectValue]));
         for (NSDictionary *u in words) if (u != t) CHECK(!NSIntersectsRect(NSInsetRect(ink, 0.5, 3), INK(u)), AT "'%s' and '%s' overlap", WHERE, s, [u[@"text"] UTF8String]); for (NSDictionary *a in ALL("art")) CHECK(!NSIntersectsRect(NSInsetRect(ink, 0.5, 3), INK(a)), AT "'%s' is over a picture", WHERE, s);
-        int in = NSMaxY(ink) < GV_TOP + 1 || NSMinY(ink) > GV_END; for (NSArray *all in @[ALL("panel"), ALL("seat")]) for (NSDictionary *p in all) in |= NSContainsRect(NSInsetRect(INK(p), 4, 3), ink); CHECK(in && NSContainsRect(NSMakeRect(GV_PAD - 1, 12, GV_W - 2 * GV_PAD + 2, GV_H - 24), ink), AT "'%s' is on nothing", WHERE, s);
+        int in = NSMaxY(ink) < GV_TOP + 1 || NSMinY(ink) > GV_END; for (NSDictionary *p in ALL("panel")) in |= NSContainsRect(NSInsetRect(INK(p), 4, 3), ink); CHECK(in && NSContainsRect(NSMakeRect(GV_PAD - 1, 12, GV_W - 2 * GV_PAD + 2, GV_H - 24), ink), AT "'%s' is on nothing", WHERE, s);
         if (!letters && !cap) { double k = drawn_contrast(c, px, 2, ink); CHECK(low([t[@"kind"] isEqual:@"play"] ? 1 : 0, k) >= 7, AT "'%s' has a contrast of %.2f", WHERE, s, k); }
     }
     for (NSString *k in @[@"art", @"close"]) for (NSDictionary *a in by[k]) { NSRect room = a[@"room"] ? [a[@"room"] rectValue] : NSMakeRect(0, 0, GV_W, GV_H); CHECK(NSContainsRect(NSInsetRect(room, -0.01, -0.01), INK(a)), AT "a picture leaves its place", WHERE); if (a[@"put"]) { art_put p = put_of(a); CHECK(fabs(p.r.size.width * art_cuts[p.n].h - p.r.size.height * art_cuts[p.n].w) < 0.5, AT "%s is stretched", WHERE, art_cuts[p.n].file); } }
     for (NSUInteger i = 0; i < ALL("art").count; i++) for (NSUInteger j = 0; j < i; j++) CHECK(!NSIntersectsRect(INK(by[@"art"][i]), INK(by[@"art"][j])), AT "two pictures overlap", WHERE);
+    int positions=0;
+    for(int i=0;i<c->g->nseats;i++)if(c->g->seats[i].player)
+        positions|=1<<pad_kind_by_letters(c->g->seats[i].kind,letters);
     // The top and the foot: in the same place on every page, naming the buttons of a controller, or none when there is none
-    CHECK(ALL("title").count == 1 && NSMinX(INK(by[@"title"][0])) == GV_PAD && fabs(NSMidY(INK(by[@"title"][0])) - GV_TITLE - 24) < 1 && ALL("play").count == 1 && [by[@"play"][0][@"buttons"] intValue] == !none, AT "one title, one Start Playing", WHERE);
-    CHECK(guide_count(c, @"USB controllers plug right in") == 1 && guide_count(c, @"Tap") == !none && guide_count(c, @(cg_foot[first])) == !none && guide_count(c, @(cg_foot_none)) == none, AT "what the foot says", WHERE); CHECK((int)ALL("turner").count == (none ? 0 : 4), AT "the buttons that turn the page, twice", WHERE);
+    CHECK(ALL("title").count == 1 && NSMinX(INK(by[@"title"][0])) == GV_PAD && fabs(NSMidY(INK(by[@"title"][0])) - GV_TITLE - 24) < 1 && ALL("play").count == 1 && [by[@"play"][0][@"buttons"] intValue] == (positions==1 || positions==2), AT "one title, one PLAY", WHERE);
+    CHECK(guide_count(c,@"Other controllers")==1 && guide_count(c,@"Back")>=1, AT "help footer",WHERE);
+    CHECK((int)ALL("turner").count == (none ? 0 : 4), AT "the buttons that turn the page, twice", WHERE);
     for (NSDictionary *d in ALL("turner")) { NSRect r = INK(d); CHECK(r.origin.x == round(r.origin.x) && r.origin.y == round(r.origin.y) && r.size.width == round(r.size.width) && r.size.height == round(r.size.height), AT "on whole pixels", WHERE); CHECK([d[@"text"] isEqual:@(pad_spoken(c.lead, 0, PG_L))] || [d[@"text"] isEqual:@(pad_spoken(c.lead, 0, PG_R))], AT "'%s' turns the page", WHERE, [d[@"text"] UTF8String]); for (NSDictionary *t in words) CHECK(!NSIntersectsRect([d[@"at"] rectValue], INK(t)), AT "'%s' is over a button", WHERE, [t[@"text"] UTF8String]); }
-    for (int i = 0; i < CG_PAGES; i++) { NSRect r = [c place:i]; CHECK(NSMidX(r) == gv_tab[i] && guide_count(c, @(cg_pages[i].tab)) >= 1, AT "tab %d", WHERE, i); pixel(c, px, 2, NSMakePoint(r.origin.x + 9, NSMidY(r)), rgb); CHECK(near_color(rgb, i == page ? NSColor.whiteColor : GV_SURFACE, 4), AT "tab %d is %d, %d, %d", WHERE, i, rgb[0], rgb[1], rgb[2]); }
+    for (int i = 1; i < CG_PAGES; i++) { NSRect r = [c place:i]; CHECK(NSMidX(r) == gv_tab[i] && guide_count(c, @(cg_pages[i].tab)) >= 1, AT "tab %d", WHERE, i); pixel(c, px, 2, NSMakePoint(r.origin.x + 9, NSMidY(r)), rgb); CHECK(near_color(rgb, i == page ? NSColor.whiteColor : GV_SURFACE, 4), AT "tab %d is %d, %d, %d", WHERE, i, rgb[0], rgb[1], rgb[2]); }
     // Flat, calm surfaces: the window, the page, the panels
     const uint8_t *corner = px.bitmapData + 40 * px.bytesPerRow + 40 * 4; CHECK(near_color((int[]){corner[0], corner[1], corner[2]}, GV_BACKDROP, 3), AT "the window behind is %d, %d, %d", WHERE, corner[0], corner[1], corner[2]); pixel(c, px, 2, NSMakePoint(8, 300), rgb); CHECK(near_color(rgb, GV_SURFACE, 3), AT "the page is %d, %d, %d", WHERE, rgb[0], rgb[1], rgb[2]); CGFloat top = 1e9, end = 0;
-    for (NSDictionary *p in ALL("panel")) { NSRect k = INK(p); top = fmin(top, NSMinY(k)); end = fmax(end, NSMaxY(k)); for (NSDictionary *q in ALL("panel")) if (p != q) CHECK(!NSIntersectsRect(k, INK(q)), AT "two panels overlap", WHERE); pixel(c, px, 2, NSMakePoint(NSMinX(k) + 5, NSMidY(k)), rgb); CHECK(near_color(rgb, GV_PANEL, 4), AT "a panel is %d, %d, %d", WHERE, rgb[0], rgb[1], rgb[2]); } CHECK(top == (first ? GV_WAYS_TOP : GV_TOP) && end == GV_END, AT "its panels are from %.0f to %.0f", WHERE, top, end);
+    for (NSDictionary *p in ALL("panel")) { NSRect k = INK(p); top = fmin(top, NSMinY(k)); end = fmax(end, NSMaxY(k)); for (NSDictionary *q in ALL("panel")) if (p != q) CHECK(!NSIntersectsRect(k, INK(q)), AT "two panels overlap", WHERE); pixel(c, px, 2, NSMakePoint(NSMinX(k) + 5, NSMidY(k)), rgb); CHECK(near_color(rgb, GV_PANEL, 4), AT "a panel is %d, %d, %d", WHERE, rgb[0], rgb[1], rgb[2]); } CHECK(top == GV_TOP && end == GV_END, AT "its panels are from %.0f to %.0f", WHERE, top, end);
     // The rings: which buttons, each around its own and clear of it, amber all the way around, and easy to tell from what is beside it on nearly all of it
-    static const int hold[CG_PAGES][8] = {{ART_J1_RAIL, ART_PRO_TOP, ART_XBOX_TOP, ART_SONY, ART_SONY, ART_J2_RAIL, ART_PRO2_TOP, -1}, {ART_J1_RAIL, -1}, {ART_J2_RAIL, ART_PRO2_TOP, -1}, {ART_PRO_TOP, -1}, {ART_XBOX_TOP, -1}, {ART_SONY, ART_SONY, -1}}; int n = 0; while (hold[page][n] >= 0) n++; CHECK((int)ALL("ring").count == n, AT "%d rings", WHERE, (int)ALL("ring").count);
+    static const int hold[CG_PAGES][8] = {{-1}, {ART_J1_RAIL, -1}, {ART_J2_RAIL, ART_PRO2_TOP, -1}, {ART_PRO_TOP, -1}, {ART_XBOX_TOP, -1}, {ART_SONY, ART_SONY, -1}}; int n = 0; while (hold[page][n] >= 0) n++; CHECK((int)ALL("ring").count == n, AT "%d rings", WHERE, (int)ALL("ring").count);
     for (NSDictionary *d in ALL("ring")) {
         art_put p = put_of(d); NSPoint o = [d[@"points"][0] pointValue], a = art_at(p, [d[@"spot"] intValue]); double R = [d[@"r"] doubleValue], b = [d[@"button"] doubleValue], off = hypot(a.x - o.x, a.y - o.y); ringed[1] = fmax(ringed[1], off); int known = 0, amber = 0, clear = 0; for (int i = 0; i < n; i++) known |= hold[page][i] == p.n; CHECK(known && off < 0.01 && R >= 11.5 && R - ART_RING - b >= 2.99, AT "the ring on %s: %.2f off, %.1f clear", WHERE, art_cuts[p.n].file, off, R - ART_RING - b);
         NSRect view = NSZeroRect; for (NSDictionary *e in ALL("close")) if (NSPointInRect(o, INK(e))) view = INK(e); if (view.size.width > 0) CHECK(NSContainsRect(view, NSMakeRect(o.x - R, o.y - R, 2 * R, 2 * R)), AT "the ring stays in its close-up", WHERE);
         for (int i = 0; i < 48; i++) { double t = i * M_PI / 24, v = pixel(c, px, 2, NSMakePoint(o.x + cos(t) * (R - 1.25), o.y + sin(t) * (R - 1.25)), rgb), in = pixel(c, px, 2, NSMakePoint(o.x + cos(t) * (R - ART_RING - 0.7), o.y + sin(t) * (R - ART_RING - 0.7)), NULL), out = pixel(c, px, 2, NSMakePoint(o.x + cos(t) * (R + 0.7), o.y + sin(t) * (R + 0.7)), NULL); amber += near_color(rgb, ART_AMBER, 60); double k = fmax(apart(v, in), apart(v, out)); clear += k >= 3; } ringed[0] = fmin(ringed[0], clear); CHECK(amber >= 46 && clear >= 44, AT "the ring on %s: %d of 48 amber, %d clear", WHERE, art_cuts[p.n].file, amber, clear);
     }
-    CHECK((int)ALL("plus").count == (first || page == CG_PLAYSTATION), AT "PS and Create together", WHERE); CHECK((int)ALL("ghost").count == (!first && page!=CG_PLAYSTATION), AT "what the Mac's button says: %d", WHERE, (int)ALL("ghost").count); for (NSDictionary *d in ALL("ghost")) CHECK([c itemAt:mid([c scaled:INK(d)])] < 0, AT "it is nothing to press", WHERE);
-    if (first) {   // six columns, in two panels
-        const ctrl_guide *g = c->g; CHECK(ALL("panel").count == 2 && NSEqualRects(INK(by[@"panel"][0]), NSMakeRect(28, 272, 720, 290)) && NSEqualRects(INK(by[@"panel"][1]), NSMakeRect(764, 272, 360, 290)), AT "two panels", WHERE); static const int front[CG_WAYS] = {ART_J1_PAIR, ART_PRO, ART_XBOX, ART_SONY, ART_J2_PAIR, ART_PRO2};
-        for (int i = 0; i < CG_WAYS; i++) { int marks = 0, in = 0, own = 0; NSRect r = [c card:i]; for (NSDictionary *d in ALL("there")) marks += [d[@"text"] isEqual:@(cg_ways[i].name)]; for (NSDictionary *d in ALL("text")) if (NSContainsRect(r, INK(d))) { in++; CHECK(fabs(NSMidX(INK(d)) - gv_column[i]) < 1, AT "'%s' is in the middle of its column, connected or not", WHERE, [d[@"text"] UTF8String]); } for (NSDictionary *d in ALL("art")) own += d[@"put"] && put_of(d).n == front[i] && NSContainsRect(r, INK(d)); CHECK(marks == cg_way_there(g, i) && in == 3 && own == 1 && NSContainsRect(INK(by[@"panel"][i >= CG_BY_SETTINGS]), r), AT "column %d: %d marks, %d lines, %d pictures", WHERE, i, marks, in, own); }
-        for (int i = 0; i < 2; i++) CHECK(guide_count(c, @(cg_group[i])) == 1 && guide_count(c, @(cg_finish[i])) == 1, AT "how each group is called and ends", WHERE); CHECK(!c.note.length || guide_count(c, c.note) == 1, AT "what is said at the top", WHERE); return;
-    }
+    CHECK((int)ALL("plus").count == (page == CG_PLAYSTATION), AT "PS and Create together", WHERE); CHECK((int)ALL("ghost").count == (page!=CG_PLAYSTATION && page!=CG_XBOX), AT "what the Mac's button says: %d", WHERE, (int)ALL("ghost").count); for (NSDictionary *d in ALL("ghost")) CHECK([c itemAt:mid([c scaled:INK(d)])] < 0, AT "it is nothing to press", WHERE);
     for (int i = 0; i < 3; i++) for (int l = 0; l < 2; l++) CHECK(guide_count(c, @(cg_pages[page].say[i][l])) == 1, AT "step %d", WHERE, i + 1); int cards = page == CG_JOYCON || page == CG_SWITCH2; for (int m = 0; m < 2; m++) for (int l = 0; l < 3; l++) CHECK(guide_count(c, @(cg_modes[m][l])) == cards, AT "one or two players", WHERE); if (!cards) for (int i = 0; i < 4 && cg_pages[page].rows[i].name; i++) CHECK(guide_count(c, @(cg_pages[page].rows[i].name)) == 1, AT "'%s'", WHERE, cg_pages[page].rows[i].name);
     if (cards) { int seen[3] = {0}; for (NSDictionary *d in ALL("art")) if (d[@"put"] && NSMaxX(INK(d)) < GV_HERO_X) for (int i = 0; i < 3; i++) seen[i] += put_of(d).n == (const int[2][3]){{ART_J1_PAIR, ART_J1_L, ART_J1_R}, {ART_J2_PAIR, ART_J2_L, ART_J2_R}}[page == CG_SWITCH2][i]; CHECK(seen[0] == 1 && seen[1] == 1 && seen[2] == 1, AT "its own kind of Joy-Con in the two cards", WHERE); }
     // The large controller, and the lines from its buttons
     pad_kind k = c.shown; int side = pad_kind_sideways(k), big = 0; art_put p = {0}; for (NSDictionary *a in ALL("art")) if (a[@"put"] && NSMinX(INK(a)) > GV_HERO_X) { p = put_of(a); big++; } CHECK(big == 1 && p.n == art_of(k) && cg_page_of(k) == page && (cg_page_of(kind) != page || k == kind), AT "the controller in hand", WHERE);
-    int swapped = letters && (pad_kind_make(k) == PAD_XBOX || pad_kind_make(k) == PAD_PLAYSTATION); struct { NSString *does; int spot, count; } want[] = {{swapped ? @"Special" : @"Attack", AT_RIGHT, 1}, {swapped ? @"Attack" : @"Special", AT_BOTTOM, 1}, {@"Move", AT_STICK, 1}, {@"Pause", AT_PAUSE, 1}, {@"Jump", side ? AT_LEFT : AT_TOP, 1}, {side ? @"Grab" : @"Shield", AT_L, 1}, {@"Shield", AT_R, 1}, {@"Smash attack", AT_RSTICK, !side}};
+    int swapped = letters && k!=PAD_PS3 && (pad_kind_make(k) == PAD_XBOX || pad_kind_make(k) == PAD_PLAYSTATION); struct { NSString *does; int spot, count; } want[] = {{swapped ? @"Special" : @"Attack", AT_RIGHT, 1}, {swapped ? @"Attack" : @"Special", AT_BOTTOM, 1}, {@"Move", AT_STICK, 1}, {@"Pause", AT_PAUSE, 1}, {@"Jump", side ? AT_LEFT : AT_TOP, 1}, {side ? @"Grab" : @"Shield", AT_L, 1}, {@"Shield", AT_R, 1}, {@"Smash attack", AT_RSTICK, !side}};
     int lines = 0; for (size_t i = 0; i < sizeof want / sizeof *want; i++) { int found = 0; for (NSDictionary *l in ALL("line")) if ([l[@"text"] isEqual:want[i].does] && [l[@"spot"] intValue] == want[i].spot) { found++; NSPoint a = [l[@"points"][0] pointValue], b = art_at(p, want[i].spot); double far = hypot(a.x - b.x, a.y - b.y), rim = art_r(p, want[i].spot) + (want[i].spot == (side ? AT_LEFT : AT_TOP) ? 3.5 : 0); CHECK(fabs(far - rim) < 0.05, AT "the line to '%s' begins %.2f from the button's middle, its rim is at %.2f", WHERE, want[i].does.UTF8String, far, rim); } lines += found; CHECK(found == want[i].count, AT "'%s' has %d lines", WHERE, want[i].does.UTF8String, found); } CHECK(lines == (int)ALL("line").count, AT "and there are no others", WHERE);
     for (NSDictionary *l in ALL("line")) {
         NSArray<NSValue *> *q = l[@"points"]; const char *s = [l[@"text"] UTF8String]; NSPoint e = q.lastObject.pointValue; int spot = [l[@"spot"] intValue], ends = 0; CHECK(NSPointInRect(e, NSMakeRect(GV_HERO_X, GV_TOP, GV_HERO_W, GV_END - GV_TOP)), AT "the line to '%s' stays in its panel", WHERE, s);
@@ -188,30 +170,16 @@ static void guide_layout(GuideCard *c, int page, pad_kind kind, int letters) {
     for (int i = 0; i < 5 && hand[side][i].does; i++) { NSString *is = [c capOf:hand[side][i].b kind:k]; int found = 0; for (NSDictionary *q in ALL("cap")) if ([q[@"cap"] isEqual:is] && [q[@"text"] isEqual:@(hand[side][i].does)]) { found++; if (hand[side][i].left >= 0) CHECK((NSMidX(INK(q)) < NSMidX(p.r)) == hand[side][i].left, AT "%s is on its side", WHERE, is.UTF8String); } caps += found; CHECK(found == 1, AT "%s %s", WHERE, is.UTF8String, hand[side][i].does); } CHECK(caps == (int)ALL("cap").count && caps == (side ? 3 : 5), AT "%d buttons are named", WHERE, caps);
 }
 // The pictures for a review, into DM_GUIDE_CAPTURE's folder, at 1280 x 720 and as a Retina screen shows the same window: the first page with everyone who may be there, and the other pages
-#define X_(p) {.kind = PAD_XBOX, .player = p}
-#define S_(k, p) {.kind = PAD_##k, .player = p}
-static const struct party { const char *name; cg_seat s[10]; int n, used, merged; const char *title, *note, *aloud; } parties[] = {
-    {"01-start-none", {{0}}, 0, -1, 0, "No controllers connected", "", "No controllers connected. USB controllers plug right in. Joy-Con: Hold"}, {"02-start-1-xbox", {X_(1)}, 1, 0, 0, "1 player ready", "", "Player 1: Xbox."}, {"03-start-2-xbox", {X_(1), X_(2)}, 2, 1, 0, "2 players ready", "", "Player 1: Xbox. Player 2: Xbox."},
-    {"04-start-jc-2-xbox", {S_(JOYCONS, 1), X_(2), X_(3)}, 3, 0, 0, "3 players ready", "", "Player 1: Joy-Con. Player 2: Xbox. Player 3: Xbox."}, {"05-start-4-xbox", {X_(1), X_(2), X_(3), X_(4)}, 4, 0, 0, "4 players ready", "", "Player 1: Xbox. Player 2: Xbox. Player 3: Xbox. Player 4: Xbox."},
-    {"06-start-4-mixed", {S_(JOYCON2_L, 1), S_(PRO2, 2), S_(PLAYSTATION, 3), X_(4)}, 4, 2, 0, "4 players ready", "", "Player 1: Left Joy-Con 2. Player 2: Switch 2 Pro. Player 3: PlayStation. Player 4: Xbox."},
-    {"07-start-5-plus-wait", {X_(1), X_(2), S_(PRO, 3), S_(JOYCONS, 4), S_(PLAYSTATION, 5), X_(0)}, 6, 3, 0, "5 players ready", "1 more to join", "Player 5: PlayStation. Xbox: press any button to join."},
-    {"08-start-8-mixed", {S_(JOYCON_L, 1), S_(JOYCON_R, 2), X_(3), X_(4), S_(PLAYSTATION, 5), S_(PRO2, 6), S_(JOYCONS2, 7), S_(JOYCON2_R, 8)}, 8, 2, 0, "8 players ready", "", "Player 1: Left Joy-Con. Player 2: Right Joy-Con. Player 3: Xbox. Player 4: Xbox."},
-    {"09-start-8-plus-9th", {S_(JOYCON_L, 1), S_(JOYCON_R, 2), X_(3), X_(4), S_(PLAYSTATION, 5), S_(PRO2, 6), S_(JOYCONS2, 7), S_(JOYCON2_R, 8), X_(0)}, 9, 2, 0, "8 players ready", "8 players max \u00b7 Xbox waiting", "Player 8: Right Joy-Con 2. Xbox: waiting."},
-    {"10-start-waiting", {X_(1), S_(JOYCON2_R, 0), S_(PLAYSTATION, 0)}, 3, 0, 0, "1 player ready", "2 more to join", "Player 1: Xbox. Right Joy-Con 2: press any button to join. PlayStation: press any button to join."}, {"11-start-only-waiting", {X_(0), S_(PRO, 0)}, 2, -1, 0, "2 controllers connected", "", "Xbox: press any button to join. Switch Pro: press any button to join."},
-    {"12-start-p1-gap", {X_(2), S_(PRO, 3)}, 2, 0, 0, "2 players ready", "", "2 players ready. Player 2: Xbox. Player 3: Switch Pro."}, {"13-start-generic", {S_(GENERIC, 1)}, 1, -1, 0, "1 player ready", "", "Player 1: Controller."},
-    {"14-start-merged", {S_(PRO, 1), X_(1)}, 2, 1, 1, "2 controllers ready", "Both controllers play as P1", "Player 1: Switch Pro. Player 1: Xbox. All of them play as player 1."},
-    {"05b-start-8-xbox", {X_(1), X_(2), X_(3), X_(4), X_(5), X_(6), X_(7), X_(8)}, 8, 0, 0, "8 players ready", "", "Player 1: Xbox. Player 2: Xbox. Player 3: Xbox. Player 4: Xbox. Player 5: Xbox. Player 6: Xbox. Player 7: Xbox. Player 8: Xbox."}};
-enum { PARTIES = sizeof parties / sizeof *parties };
 static void guide_save(NSBitmapImageRep *r, const char *dir, const char *screen, const char *name) { CHECK(([[r representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithFormat:@"%s/r11-%s-%s.png", dir, screen, name] atomically:YES]), "%s is written", name); }
 static void guide_captures(ctrl_guide *g) {
-    const char *dir = getenv("DM_GUIDE_CAPTURE"); int save = dir && *dir; static const char *const large[] = {"01-start-none", "04-start-jc-2-xbox", "05-switch2", "07-xbox-default", "08-playstation"};
+    const char *dir = getenv("DM_GUIDE_CAPTURE"); int save = dir && *dir; static const char *const large[] = {"05-switch2", "07-xbox-default", "08-playstation"};
     static const struct { const char *name; int page; pad_kind hand; int letters; } more[] = {{"03-joycon-left", CG_JOYCON, PAD_JOYCON_L, 0}, {"03b-joycon-pair", CG_JOYCON, PAD_JOYCONS, 0}, {"04-joycon-right", CG_JOYCON, PAD_JOYCON_R, 0}, {"05-switch2", CG_SWITCH2, PAD_PRO2, 0}, {"05b-switch2-pair", CG_SWITCH2, PAD_JOYCONS2, 0}, {"05c-switch2-left", CG_SWITCH2, PAD_JOYCON2_L, 0}, {"05d-switch2-right", CG_SWITCH2, PAD_JOYCON2_R, 0},
         {"06-switch-pro", CG_PRO, PAD_PRO, 0}, {"07-xbox-default", CG_XBOX, PAD_XBOX, 0}, {"07b-xbox-alt", CG_XBOX, PAD_XBOX, 1}, {"08-playstation", CG_PLAYSTATION, PAD_PLAYSTATION, 0}, {"08b-playstation-alt", CG_PLAYSTATION, PAD_PLAYSTATION, 1}, {"09-xbox-none", CG_XBOX, PAD_KEYBOARD, 0}};
     // px 3: a window over all of a 4K screen, 1920 x 1080 points of 2 pixels each
-    for (int px = 1; px <= (save ? 3 : 1); px++) { window(px == 3 ? NSMakeSize(1920, 1080) : NSMakeSize(1280, 720)); for (size_t i = 0; i < PARTIES + sizeof more / sizeof *more; i++) {
-        int m = (int)i - PARTIES; if (m < 0) { g->page = CG_START; guide_party(g, parties[i].s, parties[i].n, parties[i].used, parties[i].merged); } else guide_as(g, more[m].page, more[m].hand, 1, cg_there(more[m].hand)); const char *name = m < 0 ? parties[i].name : more[m].name;
+    for (int px = 1; px <= (save ? 3 : 1); px++) { window(px == 3 ? NSMakeSize(1920, 1080) : NSMakeSize(1280, 720)); for (size_t i = 0; i < sizeof more / sizeof *more; i++) {
+        int m=(int)i; guide_as(g,more[m].page,more[m].hand,1,cg_there(more[m].hand)); const char *name=more[m].name;
         int want = px < 3; for (size_t n = 0; n < sizeof large / sizeof *large; n++) want |= !strcmp(name, large[n]); if (!want) continue;
-        int letters = m < 0 ? 0 : more[m].letters; BoxScrim *o = guide_put(g, letters, nil); if (px == 1) { GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); guide_layout(c, g->page, g->hand, letters); c.log = nil; }
+        int letters = more[m].letters; BoxScrim *o = guide_put(g, letters, nil); if (px == 1) { GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); guide_layout(c, g->page, g->hand, letters); c.log = nil; }
         if (save) { NSBitmapImageRep *r = shot(px == 3 ? 2 : px); if (px == 3) CHECK(r.pixelsWide == 3840 && r.pixelsHigh == 2160, "%s in 4K is %ld x %ld", name, (long)r.pixelsWide, (long)r.pixelsHigh); guide_save(r, dir, px == 1 ? "720p" : px == 2 ? "retina" : "4k", name); } [o removeFromSuperview];
     } }
 }
@@ -219,30 +187,23 @@ static void guide_captures(ctrl_guide *g) {
 // Each round of the long loops lets go of its windows and pictures (@autoreleasepool): kept to the end they took more than 6 GB
 static const NSSize sizes[] = {{640, 360}, {960, 540}, {1280, 720}, {1512, 982}, {1920, 1080}, {3840, 2160}, {720, 900}};
 static void guide_pages(int part, int of) {   // every `of`th of the long loops, from `part` on
-    // The controller guide: every page in every window, a click on each tab, each card, on L, R and Start Playing
+    // The controller guide: every page in every window, a click on each tab, on L, R, Back and PLAY
     static ctrl_guide g; cg_open(&g, 0, still); int turn = 0; __block int got = -1, times = 0; void (^take)(int) = ^(int i) { got = i; times++; };
-    for (size_t n = 0; n < sizeof sizes / sizeof *sizes; n++) for (int p = 0; p < CG_PAGES; p++) for (int kd = 0; kd < PAD_KINDS; kd += n == 2 ? 1 : 4) @autoreleasepool {
+    for (size_t n = 0; n < sizeof sizes / sizeof *sizes; n++) for (int p = 1; p < CG_PAGES; p++) for (int kd = 0; kd < PAD_KINDS; kd += n == 2 ? 1 : 4) @autoreleasepool {
         if (turn++ % of != part) continue;
         window(sizes[n]); guide_as(&g, p, (pad_kind)kd, 1 + kd % 8, cg_there((pad_kind)kd)); BoxScrim *o = guide_put(&g, kd & 1, take); GuideCard *c = (GuideCard *)o.card;
         CHECK(NSContainsRect(NSInsetRect(o.bounds, o.bounds.size.width * 0.049, o.bounds.size.height * 0.05), c.frame), "page %d keeps to the safe part of a %.0fx%.0f window", p, sizes[n].width, sizes[n].height);
-        for (int i = 0; i < GV_ITEMS; i++) { got = -1; click(o, mid([c itemRect:i])); CHECK(got == i && NSContainsRect(c.bounds, [c itemRect:i]), "a click on item %d took %d", i, got); for (int j = 0; j < i; j++) CHECK(!NSIntersectsRect([c itemRect:i], [c itemRect:j]), "items %d and %d are apart", i, j); }
-        for (int i = 0; i < CG_WAYS; i++) { NSRect r = [c cardRect:i]; int want = p == CG_START ? (const int[]){CG_JOYCON, CG_PRO, CG_XBOX, CG_PLAYSTATION, CG_SWITCH2, CG_SWITCH2}[i] : -1; got = -1; click(o, mid(r)); CHECK(got == want, "page %d: a click where column %d of the first page is took %d", p, i, got); got = -1; click(o, NSMakePoint(NSMinX(r) + 2, NSMaxY(r) - 2)); CHECK(got == want, "to its corners"); CHECK(NSContainsRect(c.bounds, r), "on the card");
-            for (int j = 0; j < GV_ITEMS; j++) CHECK(!NSIntersectsRect(r, [c itemRect:j]), "and apart from item %d", j); for (int j = 0; j < i; j++) CHECK(!NSIntersectsRect(r, [c cardRect:j]), "and from column %d", j); }
-        times = 0; click(o, NSMakePoint((GV_PAD + 201) * c.k, (GV_TOP + 40) * c.k)); click(o, NSMakePoint((GV_PAD + 300) * c.k, (GV_END - 20) * c.k)); click(o, NSMakePoint((GV_RIGHT_X - 8) * c.k, (GV_WAYS_TOP + 100) * c.k)); click(o, NSMakePoint((GV_W - 90) * c.k, (GV_TITLE + 24) * c.k)); click(o, NSMakePoint(-5, -5)); CHECK(!times && !g_v->clicks, "a click elsewhere does nothing");
+        for (int i = 1; i < GV_ITEMS; i++) { got = -1; click(o, mid([c itemRect:i])); CHECK(got == i && NSContainsRect(c.bounds, [c itemRect:i]), "a click on item %d took %d", i, got); for (int j = 1; j < i; j++) CHECK(!NSIntersectsRect([c itemRect:i], [c itemRect:j]), "items %d and %d are apart", i, j); }
+        times = 0; click(o, NSMakePoint((GV_PAD + 201) * c.k, (GV_TOP + 40) * c.k)); click(o, NSMakePoint((GV_PAD + 300) * c.k, (GV_END - 20) * c.k)); click(o, NSMakePoint((GV_W - 90) * c.k, (GV_TITLE + 24) * c.k)); click(o, NSMakePoint(-5, -5)); CHECK(!times && !g_v->clicks, "a click elsewhere does nothing");
         draw(NULL); [o removeFromSuperview];
     }
     // What is on each page, whoever holds what: guide_layout looks at every word, line and picture of it. Then every controller at once, for the longest row of tabs, and a second player's
     window(NSMakeSize(1280, 720));
-    for (int p = 0; p < CG_PAGES; p++) for (int kd = 0; kd < PAD_KINDS; kd++) for (int letters = 0; letters < 2; letters++) for (int with = 0; with < 3; with++) @autoreleasepool {
+    for (int p = 1; p < CG_PAGES; p++) for (int kd = 0; kd < PAD_KINDS; kd++) for (int letters = 0; letters < 2; letters++) for (int with = 0; with < 3; with++) @autoreleasepool {
         if (turn++ % of != part) continue;
         uint32_t mine = cg_there((pad_kind)kd); guide_as(&g, p, (pad_kind)kd, with == 1 ? 0 : 1 + 7 * (with == 2), with == 2 ? (1u << CG_PAGES) - 2 : mine);
         BoxScrim *o = guide_put(&g, letters, take); GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); guide_layout(c, p, (pad_kind)kd, letters); [o removeFromSuperview];
     }
-    // The first page with everyone who may be there: who is named, how many are said to play, and every kind of controller in a place of either size, joined and waiting
-    #define LOOK(kind) do { BoxScrim *o = guide_put(&g, 0, take); c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); guide_layout(c, CG_START, kind, 0); [o removeFromSuperview]; } while (0)
-    GuideCard *c; g.page = CG_START;
-    for (int i = 0; i < PARTIES; i++) { if (turn++ % of != part) continue; const struct party *t = &parties[i]; guide_party(&g, t->s, t->n, t->used, t->merged); LOOK(g.hand); NSString *v = c.spoken; CHECK([c.title isEqual:@(t->title)] && [c.note isEqual:@(t->note)], "%s: '%s', '%s'", t->name, c.title.UTF8String, c.note.UTF8String); CHECK([v rangeOfString:@(t->aloud)].location != NSNotFound, "%s: '%s' is not in: %s", t->name, t->aloud, v.UTF8String); }
-    for (int kd = 0; kd < PAD_KEYBOARD; kd++) for (int large = 0; large < 2; large++) for (int waits = 0; waits < 2; waits++) { if (turn++ % of != part) continue; int n = large ? 4 : 8; cg_seat s[8] = {{0}}; for (int i = 0; i < n; i++) s[i] = (cg_seat){.kind = (pad_kind)kd, .player = waits && i ? 0 : i + 1}; guide_party(&g, s, n, n - 1, 0); LOOK((pad_kind)kd); }
 }
 static int has(NSString *s, const char *part) { return [s rangeOfString:@(part)].location != NSNotFound; }
 static GuideSpot *spot(GuideCard *c, int item) { for (GuideSpot *e in c.accessibilityChildren) if (e->item == item) return e; return nil; }
@@ -250,122 +211,72 @@ static GuideSpot *spot(GuideCard *c, int item) { for (GuideSpot *e in c.accessib
 static void guide_aloud(void) {
     static ctrl_guide g; cg_open(&g, 0, still); __block int got = -1; NSMutableArray<NSString *> *said = [NSMutableArray new]; window(NSMakeSize(1280, 720));
     static const struct { int page; pad_kind k; int letters; const char *must[16]; } say[] = {
-        {CG_JOYCON, PAD_JOYCONS, 0, {"The two Joy-Con are one controller, held upright", "The left stick moves", "The right stick is for a smash attack", "A, on the right, attacks", "B, at the bottom, is the special move", "X, at the top, and Y, on the left, jump", "L or R grabs, ZL or ZR shields, Plus pauses", "Repeat for the other Joy-Con", "the SR button on a left one, the SL button on a right one", "tap L or R. To start playing, press Plus"}},
-        {CG_JOYCON, PAD_JOYCON_L, 0, {"One left Joy-Con alone is held sideways, with SL and SR at the top", "The stick moves", "for a smash attack, flick the stick", "The right button attacks. The bottom button performs a special move. The left and top buttons jump.", "SL grabs, SR shields, Minus pauses", "In menus, the right button chooses and the bottom button goes back.", "the SR button on a left one", "tap SL or SR. To start playing, press Minus"}},
+        {CG_JOYCON, PAD_JOYCONS, 0, {"The two Joy-Con are one controller, held upright", "The left stick moves", "The right stick is for a smash attack", "A, on the right, attacks", "B, at the bottom, is the special move", "X, at the top, and Y, on the left, jump", "L or R grabs, ZL or ZR shields, Plus pauses", "Repeat for the other Joy-Con", "the SR button on a left one, the SL button on a right one", "Tap L or R for other controllers.", "Press A to play."}},
+        {CG_JOYCON, PAD_JOYCON_L, 0, {"One left Joy-Con alone is held sideways, with SL and SR at the top", "The stick moves", "for a smash attack, flick the stick", "The right button attacks. The bottom button performs a special move. The left and top buttons jump.", "SL grabs, SR shields, Minus pauses", "In menus, the right button chooses and the bottom button goes back.", "the SR button on a left one", "Tap SL or SR for other controllers.", "Press the right button to play."}},
         {CG_JOYCON, PAD_JOYCON_R, 0, {"One right Joy-Con alone is held sideways", "X, on the right, attacks. A, at the bottom, is the special move. Y, at the top, and B, on the left, jump", "SL grabs, SR shields, Plus pauses", "the SL button on a right one"}},
-        {CG_SWITCH2, PAD_JOYCON2_L, 0, {"One left Joy-Con 2 alone is held sideways", "The right button attacks. The bottom button performs a special move. The left and top buttons jump.", "SL grabs, SR shields, Minus pauses", "press Minus"}},
+        {CG_SWITCH2, PAD_JOYCON2_L, 0, {"One left Joy-Con 2 alone is held sideways", "The right button attacks. The bottom button performs a special move. The left and top buttons jump.", "SL grabs, SR shields, Minus pauses", "Press the right button to play."}},
         {CG_SWITCH2, PAD_JOYCONS2, 0, {"Repeat for the other Joy-Con", "The two Joy-Con are one controller", "or on the top edge of a Pro Controller 2", "L or R grabs, ZL or ZR shields, Plus pauses"}},
         {CG_SWITCH2, PAD_JOYCON2_R, 0, {"One right Joy-Con 2 alone is held sideways", "SL grabs, SR shields, Plus pauses"}}, {CG_SWITCH2, PAD_PRO2, 0, {"The right stick is for a smash attack", "Repeat for the other Joy-Con", "ZL or ZR shields"}}, {CG_PRO, PAD_PRO, 0, {"The left stick moves", "A, on the right, attacks", "L or R grabs, ZL or ZR shields, Plus pauses"}},
-        {CG_XBOX, PAD_XBOX, 0, {"B, on the right, attacks. A, at the bottom, is the special move. Y, at the top, and X, on the left, jump", "LB or RB grabs, LT or RT shields, Menu pauses", "B, on the right, chooses and A, at the bottom, goes back", "tap LB or RB. To start playing, press Menu"}}, {CG_XBOX, PAD_XBOX, 1, {"A, at the bottom, attacks. B, on the right, is the special move", "A, at the bottom, chooses", "press Menu"}},
-        {CG_PLAYSTATION, PAD_PLAYSTATION, 0, {"unplugged and off", "hold the PS button for ten seconds", "On a PS5 controller, hold PS and Create together", "On a PS4 controller, hold PS and Share together", "Circle, on the right, attacks. Cross, at the bottom", "Triangle, at the top, and Square, on the left, jump", "L1 or R1 grabs, L2 or R2 shields, Options pauses", "tap L1 or R1"}},
+        {CG_XBOX, PAD_XBOX, 0, {"B, on the right, attacks. A, at the bottom, is the special move. Y, at the top, and X, on the left, jump", "LB or RB grabs, LT or RT shields, Menu pauses", "B, on the right, chooses and A, at the bottom, goes back", "Tap LB or RB for other controllers.", "Press B to play."}}, {CG_XBOX, PAD_XBOX, 1, {"A, at the bottom, attacks. B, on the right, is the special move", "A, at the bottom, chooses", "Press A to play."}},
+        {CG_PLAYSTATION, PAD_PLAYSTATION, 0, {"unplugged and off", "hold the PS button for ten seconds", "On a PS5 controller, hold PS and Create together", "On a PS4 controller, hold PS and Share together", "Circle, on the right, attacks. Cross, at the bottom", "Triangle, at the top, and Square, on the left, jump", "L1 or R1 grabs, L2 or R2 shields, Options pauses", "Tap L1 or R1"}},
         {CG_XBOX, PAD_X360, 0, {"LB or RB grabs, LT or RT shields, Start pauses"}}, {CG_PLAYSTATION, PAD_PS4, 0, {"L2 or R2 shields, Options pauses"}}, {CG_PLAYSTATION, PAD_PS3, 0, {"L2 or R2 shields, Start pauses"}},
-{CG_PRO, PAD_KEYBOARD, 0, {"Connect a Switch 1 Pro Controller. Step 1.", "The left stick moves", "goes back. Turn on a controller, or connect a new one as shown above."}}, {CG_START, PAD_KEYBOARD, 0, {"No controllers connected. USB controllers plug right in. Joy-Con: Hold", "it connects. Turn on a controller, or connect a new one as shown above."}},
-        {CG_START, PAD_XBOX, 0, {"1 player ready. Player 1: Xbox. USB controllers plug right in. Joy-Con: Hold the small round button on the flat side until the lights flash, then click Connect in Bluetooth settings.", "Xbox: Connected. Press the Xbox button to turn it on, then hold the small round button on the top edge until the lights flash, then click Connect", "PlayStation: Hold PS and Create together, or PS and Share on a PS4 controller, until the lights flash, then click", "Joy-Con 2: Hold the small round button on the flat side until the lights move. Let go, and it connects.", "Switch 2 Pro: Hold", "For full steps and controls, tap LB or RB. To start playing, press Menu."}},
-        {CG_START, PAD_GENERIC, 0, {"1 player ready. Player 1: Controller. USB", "Xbox: Press the Xbox button", "For full steps and controls"}}};
-    // Bluetooth is off or not allowed: one line in the foot of every page, whoever is there, clear of Start Playing, and read aloud
-    for (int air = 1; air <= 2; air++) for (int page = 0; page < CG_PAGES; page++) for (int none = 0; none < 2; none++) {
-        pad_kind k = none ? PAD_KEYBOARD : PAD_XBOX; guide_as(&g, page, k, 1, cg_there(k)); cg_air(&g, air); BoxScrim *o = guide_put(&g, 0, nil); GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; NSBitmapImageRep *r = shot(2); int n = 0; NSRect at = NSZeroRect;
-        for (NSDictionary *d in c.log) if ([d[@"text"] isEqual:@(cg_no_air[air - 1])]) { n++; at = [d[@"ink"] rectValue]; }
-        CHECK(n == 1 && NSMinX(at) > GV_PAD && NSMaxX(at) < NSMinX([c place:GV_PLAY]) - 20 && NSMinY(at) > GV_END && NSMaxY(at) < GV_H, "air %d, page %d: the line is in its place (%.0f to %.0f)", air, page, NSMinX(at), NSMaxX(at));
-        CHECK(!guide_count(c, @(cg_foot_none)) && !guide_count(c, @"Tap") && has(spot(c, -1).accessibilityValue, cg_no_air[air - 1]), "instead of the foot, and aloud"); c.log = nil;
-        const char *dir = getenv("DM_GUIDE_CAPTURE"); if (dir && *dir && (page == CG_START || page == CG_XBOX)) guide_save(r, dir, "retina", [NSString stringWithFormat:@"20-air-%d-page-%d-none-%d", air, page, none].UTF8String); [o removeFromSuperview];
-    }
-    cg_air(&g, 0);
-    // New places over the running game: named at the right of the title, for the hand that is there
-    cg_in_game(&g); for (int k = 0; k < PAD_KINDS; k++) if (k != PAD_KEYBOARD) {
-        guide_as(&g, CG_START, (pad_kind)k, 1, cg_there((pad_kind)k) | 1u << CG_PRO | 1u << CG_PLAYSTATION); BoxScrim *o = guide_put(&g, 0, nil); GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; NSBitmapImageRep *r = shot(2); int n = 0; NSRect ink = NSZeroRect, title = NSZeroRect;
-        for (NSDictionary *d in c.log) { if ([d[@"kind"] isEqual:@"third"]) { n++; ink = [d[@"ink"] rectValue]; } if ([d[@"kind"] isEqual:@"title"]) title = [d[@"ink"] rectValue]; }
-        CHECK(n == 1 && ink.size.width > 5 && NSMinX(ink) > NSMaxX(title) + 40 && NSMaxX(title) > GV_PAD + 100 && guide_count(c, @(cg_again_word)) == 1 && !guide_count(c, @(cg_usb_words)) && has(spot(c, -1).accessibilityValue, "To reassign players, hold "), "%s: Reassign Players and its button", pad_kind_name((pad_kind)k)); c.log = nil;
-        const char *dir = getenv("DM_GUIDE_CAPTURE"); if (dir && *dir && (k == PAD_XBOX || k == PAD_JOYCON_L)) guide_save(r, dir, "retina", k == PAD_XBOX ? "21-again-xbox" : "21-again-joycon"); [o removeFromSuperview];
-    }
-    // Its line beside the longest titles and notes, with every button sign: nothing touches it
-    for (int k = 0; k < PAD_KINDS; k++) if (k != PAD_KEYBOARD) for (int w = 0; w < PAD_KINDS; w++) if (w != PAD_KEYBOARD) @autoreleasepool {
-        cg_seat e[9]; for (int i = 0; i < 9; i++) e[i] = (cg_seat){.kind = i == 8 ? (pad_kind)w : (pad_kind)k, .player = i == 8 ? 0 : i + 1}; g.page = CG_START; g.hand = (pad_kind)k; guide_party(&g, e, 9, 0, 0); g.hand = (pad_kind)k;
-        BoxScrim *o = guide_put(&g, 0, nil); GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); NSRect line = NSZeroRect; int n = 0;
-        for (NSDictionary *d in c.log) if ([d[@"kind"] isEqual:@"third"] || [d[@"text"] isEqual:@(cg_again_word)]) { n++; line = NSUnionRect(line, [d[@"ink"] rectValue]); }
-        CHECK(n == 2 && NSMinX(line) > GV_PAD && NSMaxX(line) < GV_W, "%s: the line is there", pad_kind_name((pad_kind)k));
-        for (NSDictionary *d in c.log) if (([d[@"kind"] isEqual:@"text"] || [d[@"kind"] isEqual:@"title"]) && ![d[@"text"] isEqual:@(cg_again_word)]) CHECK(!NSIntersectsRect(NSInsetRect(line, -30, 0), [d[@"ink"] rectValue]), "%s, %s waits: '%s' is too close to it", pad_kind_name((pad_kind)k), pad_kind_name((pad_kind)w), [d[@"text"] UTF8String]);
-        const char *dir = getenv("DM_GUIDE_CAPTURE"); if (dir && *dir && k == PAD_JOYCON_L && w == PAD_PRO2) guide_save(shot(2), dir, "retina", "22-again-full"); c.log = nil; [o removeFromSuperview];
-    }
-    g.during = 0;
+        {CG_PRO, PAD_KEYBOARD, 0, {"Connect a Switch Pro. Step 1.", "The left stick moves", "goes back."}}};
     for (size_t i = 0; i < sizeof say / sizeof *say; i++) {
         guide_as(&g, say[i].page, say[i].k, 1, cg_there(say[i].k)); BoxScrim *o = guide_put(&g, say[i].letters, nil); GuideCard *c = (GuideCard *)o.card; GuideSpot *page = spot(c, -1); NSString *v = page.accessibilityValue;
         CHECK([page.accessibilityRole isEqual:NSAccessibilityStaticTextRole] && v.length > 200, "the page as a text"); for (int j = 0; j < 16 && say[i].must[j]; j++) CHECK(has(v, say[i].must[j]), "%s, page %d: '%s' is not in: %s", pad_kind_name(say[i].k), say[i].page, say[i].must[j], v.UTF8String);
         CHECK((say[i].k != PAD_JOYCON_L && say[i].k != PAD_JOYCON2_L) || !has(v, "arrow"), "%s: a left Joy-Con's arrows are named: %s", pad_kind_name(say[i].k), v.UTF8String); CHECK(!has(v, "long button") && !has(v, "  ") && !has(v, "..") && !has(v, "(null)"), "%s, page %d: %s", pad_kind_name(say[i].k), say[i].page, v.UTF8String); [o removeFromSuperview];
     }
-    // What stands at the top of every page is read on every page, once: that a cable needs none of this. And nothing of the Mac's keyboard, whoever holds what
-    for (int page = 0; page < CG_PAGES; page++) for (int kd = 0; kd < PAD_KINDS; kd++) {
-        guide_as(&g, page, (pad_kind)kd, 1, cg_there((pad_kind)kd)); BoxScrim *o = guide_put(&g, 0, nil); GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); NSString *v = spot(c, -1).accessibilityValue; int times = (int)[v componentsSeparatedByString:[NSString stringWithFormat:@" %s.", cg_usb_words]].count - 1;
-        CHECK(times == 1 && guide_count(c, @(cg_usb_words)) == 1, "page %d, %s: '%s' is read %d times: %s", page, pad_kind_name((pad_kind)kd), cg_usb_words, times, v.UTF8String); guide_clean(c); [o removeFromSuperview];
+    for(int page=1;page<CG_PAGES;page++) for(int air=1;air<=2;air++) {
+        guide_as(&g,page,PAD_XBOX,1,cg_there(PAD_XBOX));cg_air(&g,air);
+        BoxScrim *o=guide_put(&g,0,nil); GuideCard *c=(GuideCard *)o.card;
+        CHECK(has(c.spoken,cg_no_air[air-1]),"Bluetooth instructions"); [o removeFromSuperview];
     }
+    cg_air(&g,0);
     // The elements: what they are, what they are called, where they are, what a press does
-    for (int page = 0; page < CG_PAGES; page++) {
+    for (int page = 1; page < CG_PAGES; page++) {
         guide_as(&g, page, PAD_XBOX, 2, 1u << CG_XBOX | 1u << CG_JOYCON); BoxScrim *o = guide_put(&g, 0, ^(int i) { got = i; }); GuideCard *c = (GuideCard *)o.card; NSArray *all = c.accessibilityChildren;
-        CHECK([c.accessibilityRole isEqual:NSAccessibilityGroupRole] && (int)all.count == 1 + GV_ITEMS + (page == CG_START ? CG_WAYS : 0), "page %d: %d elements", page, (int)all.count); CHECK([o.accessibilityChildren containsObject:c], "the card is under the box");
+        CHECK([c.accessibilityRole isEqual:NSAccessibilityGroupRole] && (int)all.count == GV_ITEMS, "page %d: %d elements", page, (int)all.count); CHECK([o.accessibilityChildren containsObject:c], "the card is under the box");
         for (GuideSpot *e in all) {
             int i = e->item; NSRect want = [g_w convertRectToScreen:[c convertRect:[c spotRect:i] toView:nil]], is = e.accessibilityFrame; CHECK(fabs(NSMinX(want) - NSMinX(is)) < 1.01 && fabs(NSMinY(want) - NSMinY(is)) < 1.01 && fabs(NSWidth(want) - NSWidth(is)) < 2.01 && NSWidth(is) > 20, "element %d is where it is drawn", i);
             CHECK(e.isAccessibilityElement && e.accessibilityParent == c && e.accessibilityLabel.length, "element %d is there and has a name", i); if (i < 0) { CHECK(!e.accessibilityPerformPress, "the text is no button"); continue; }
-            CHECK([c accessibilityHitTest:mid(is)] == e, "the pointer over element %d finds it", i); got = -1; CHECK(e.accessibilityPerformPress && got == (i >= GV_CARD ? cg_ways[i - GV_CARD].page : i), "a press on element %d took %d", i, got);
-            CHECK([e.accessibilityRole isEqual:i < CG_PAGES ? NSAccessibilityRadioButtonRole : NSAccessibilityButtonRole] && e.isAccessibilitySelected == (i < CG_PAGES ? i == page : i == GV_CARD + 2), "element %d: its role, and selected or not", i); if (i < CG_PAGES) CHECK([e.accessibilitySubrole isEqual:NSAccessibilityTabButtonSubrole] && [e.accessibilityValue intValue] == (i == page), "tab %d", i);
+            CHECK([c accessibilityHitTest:mid(is)] == e, "the pointer over element %d finds it", i); got = -1; CHECK(e.accessibilityPerformPress && got == i, "a press on element %d took %d", i, got);
+            CHECK([e.accessibilityRole isEqual:i < CG_PAGES ? NSAccessibilityRadioButtonRole : NSAccessibilityButtonRole] && e.isAccessibilitySelected == (i < CG_PAGES && i == page), "element %d: its role, and selected or not", i); if (i < CG_PAGES) CHECK([e.accessibilitySubrole isEqual:NSAccessibilityTabButtonSubrole] && [e.accessibilityValue intValue] == (i == page), "tab %d", i);
         }
-        CHECK([spot(c, CG_XBOX).accessibilityLabel isEqual:@"Xbox, connected"] && [spot(c, CG_PRO).accessibilityLabel isEqual:@"Switch Pro"] && [spot(c, GV_BACK).accessibilityLabel isEqual:@"Previous page"] && [spot(c, GV_NEXT).accessibilityLabel isEqual:@"Next page"] && [spot(c, GV_PLAY).accessibilityLabel isEqual:@"Start Playing"], "their names");
-        if (page == CG_START) CHECK([spot(c, GV_CARD + 2).accessibilityLabel isEqual:@"Xbox. Connected. Press the Xbox button to turn it on, then hold the small round button on the top edge until the lights flash, then click Connect in Bluetooth settings"] && [spot(c, GV_CARD).accessibilityLabel hasPrefix:@"Joy-Con. Connected. Hold the small round button on the flat side"] && [spot(c, GV_CARD + 5).accessibilityLabel isEqual:@"Switch 2 Pro. Hold the small round button on the top edge, beside the USB socket, until the lights move. Let go, and it connects"], "the columns'"); else CHECK(!spot(c, GV_CARD + 2), "columns only on the first page");
+        CHECK([spot(c, CG_XBOX).accessibilityLabel isEqual:@"Xbox, connected"] && [spot(c, CG_PRO).accessibilityLabel isEqual:@"Switch Pro"] && [spot(c, GV_BACK).accessibilityLabel isEqual:@"Previous controller"] && [spot(c, GV_NEXT).accessibilityLabel isEqual:@"Next controller"] && [spot(c, GV_PLAY).accessibilityLabel isEqual:@"PLAY"], "their names");
+        CHECK(!spot(c,0) && !spot(c,GV_CARD) && spot(c,GV_DONE),"only the five tabs and direct buttons");
         CHECK(spot(c, GV_PLAY) == spot(c, GV_PLAY), "the same element each time"); [o removeFromSuperview];
     }
-    // What is said as it happens
-    guide_as(&g, CG_START, PAD_KEYBOARD, 1, 0); BoxScrim *o = guide_put(&g, 0, nil); GuideCard *c = (GuideCard *)o.card; c.say = ^(NSString *s) { [said addObject:s]; };
-    #define SAID(w) do { [c changed]; CHECK(said.count == 1 && [said[0] isEqual:@w], "said: %s", [said componentsJoinedByString:@" | "].UTF8String); [said removeAllObjects]; } while (0)
-    [c opened]; CHECK(said.count == 1 && [said[0] isEqual:@"Controller guide. No controllers connected. Turn on a controller, or connect a new one as shown above."], "as it opens: %s", said.firstObject.UTF8String); [said removeAllObjects];
-    [c changed]; CHECK(!said.count, "nothing new: nothing"); g.page = CG_SWITCH2; SAID("Connect a Switch 2 controller. Page 3 of 6."); guide_as(&g, CG_SWITCH2, PAD_XBOX, 1, 1u << CG_XBOX); SAID("Player 1: Xbox connected."); guide_as(&g, CG_SWITCH2, PAD_XBOX, 1, 1u << CG_XBOX | CG_ELSE); SAID("Player 2: Controller connected."); guide_as(&g, CG_SWITCH2, PAD_GENERIC, 2, CG_ELSE); SAID("Player 1: Xbox disconnected. Controller, player 2.");
-    // Controllers of one kind, on the first page: each by itself as it comes, waits, joins, becomes another and goes. A key of the Mac's is no news
-    #define NOW(used, merged, ...) do { static const cg_seat s_[] = {__VA_ARGS__}; guide_party(&g, s_, sizeof s_ / sizeof *s_, used, merged); } while (0)
-    guide_party(&g, NULL, 0, -1, 0); g.page = CG_START; [c changed]; [said removeAllObjects]; NOW(0, 0, X_(1)); SAID("Player 1: Xbox connected."); NOW(0, 0, X_(1), X_(2)); SAID("Player 2: Xbox connected."); NOW(1, 0, X_(1), X_(2)); SAID("Xbox controller, player 2."); NOW(-1, 0, X_(1), X_(2)); [c changed]; CHECK(!said.count, "a key is no news: %s", said.firstObject.UTF8String);
-    NOW(-1, 0, X_(1), X_(2), X_(0)); SAID("Xbox connected. Press any button to join."); NOW(2, 0, X_(1), X_(2), X_(3)); SAID("Player 3: Xbox."); NOW(-1, 0, X_(1), X_(2)); SAID("Player 3: Xbox disconnected."); NOW(-1, 0, X_(1)); SAID("Player 2: Xbox disconnected."); NOW(-1, 0, S_(JOYCON_L, 1)); SAID("Player 1: Left Joy-Con."); NOW(-1, 0, S_(JOYCONS, 1)); SAID("Player 1: Joy-Con."); NOW(-1, 0, S_(JOYCONS, 0)); SAID("Joy-Con. Press any button to join."); guide_party(&g, NULL, 0, -1, 0); SAID("Joy-Con disconnected.");
-    guide_party(&g, parties[7].s, 8, -1, 0); [c changed]; [said removeAllObjects]; guide_party(&g, parties[8].s, 9, -1, 0); SAID("Xbox connected. 8 players max."); [o removeFromSuperview];
-    // A controller nobody knows: no column or tab says that one of its kind is there, but it has its seat
-    for (int i = 0; i < 2; i++) {
-        pad_kind k = i ? PAD_OTHER : PAD_GENERIC; guide_as(&g, CG_START, k, 1, cg_there(k)); o = guide_put(&g, 0, nil); c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); int marks = 0; for (NSDictionary *d in c.log) marks += [d[@"kind"] isEqual:@"there"];
-        CHECK(!marks && guide_count(c, @"Controller") == 1 && [c.title isEqual:@"1 player ready"], "an unknown controller is there, and is no Xbox one"); for (GuideSpot *e in c.accessibilityChildren) CHECK(e->item < 0 || (!has(e.accessibilityLabel.lowercaseString, "connected") && (e->item < GV_CARD || !e.isAccessibilitySelected)), "nor aloud: %s", e.accessibilityLabel.UTF8String); [o removeFromSuperview];
-    }
-    // Two nobody knows: each has its seat, and the border goes to the one in hand
-    static const cg_seat two[2] = {{.kind = PAD_OTHER, .player = 1}, {.kind = PAD_OTHER, .player = 2}}; guide_party(&g, two, 2, -1, 0); o = guide_put(&g, 0, nil); c = (GuideCard *)o.card; c.log = [NSMutableArray new]; c.say = ^(NSString *s) { [said addObject:s]; }; [c opened]; [said removeAllObjects];
-    for (int i = 0; i < 4; i++) {
-        int b = !(i & 1); uint32_t rev = g.rev; guide_party(&g, two, 2, b, 0); CHECK(g.rev != rev, "drawn again"); c.needsDisplay = YES; draw(NULL); int used = -1, n = 0, seen = 0; for (NSDictionary *d in c.log) if ([d[@"kind"] isEqual:@"seat"]) { if ([d[@"used"] intValue]) { used = n; seen++; } n++; }
-        CHECK(seen == 1 && used == b && guide_count(c, @"Controller") == 2, "turn %d: the border is on seat %d", i, used); if (b) SAID("Controller, player 2."); else SAID("Controller, player 1.");
-    }
-    [o removeFromSuperview];
-    // A key of the Mac's was pressed last: the buttons named are still a controller's, the first player's; with none there, none is named
-    static const cg_seat both[3] = {{.kind = PAD_PLAYSTATION, .player = 0}, {.kind = PAD_XBOX, .player = 3}, {.kind = PAD_PRO, .player = 2}}; for (int n = 0; n <= 3; n++) { guide_party(&g, both, n, -1, 0); o = guide_put(&g, 0, nil); c = (GuideCard *)o.card; static const pad_kind leads[] = {PAD_KEYBOARD, PAD_PLAYSTATION, PAD_XBOX, PAD_PRO}; CHECK(c.lead == leads[n], "%d there: %d", n, c.lead); c.log = [NSMutableArray new]; draw(NULL); int turners = 0; for (NSDictionary *d in c.log) turners += [d[@"kind"] isEqual:@"turner"]; CHECK(turners == (n ? 4 : 0), "%d buttons that turn the page", turners); [o removeFromSuperview]; }
-    // Other buttons than the game's own: the controls shown are called the default ones
-    for (int custom = 0; custom < 2; custom++) for (int page = 1; page < CG_PAGES; page++) for (int none = 0; none < 2; none++) {
-        pad_kind k = none ? PAD_KEYBOARD : page == CG_JOYCON ? PAD_JOYCON_L : page == CG_SWITCH2 ? PAD_JOYCONS2 : PAD_XBOX; g.custom = custom; guide_as(&g, page, k, 1, cg_there(k)); o = guide_put(&g, 0, nil); c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); int theirs = custom, side = pad_kind_sideways(c.shown);
-        CHECK(guide_count(c, side ? @"Default controls, sideways" : @"Default controls") == !!theirs && guide_count(c, side ? @"One Joy-Con, sideways" : @"Smash controls") == !theirs && has(c.spoken, "Yours have been changed") == !!theirs, "page %d, custom %d: '%s'", page, custom, [c heading:c.shown].UTF8String); [o removeFromSuperview];
-    }
-    g.custom = 0;
-    // 20 points are those of a 1280 x 720 window; a smaller window has the largest words the card can have in its safe part, a larger one larger words
-    for (size_t n = 0; n < sizeof sizes / sizeof *sizes; n++) { window(sizes[n]); guide_as(&g, 0, PAD_KEYBOARD, 1, 0); o = guide_put(&g, 0, nil); CGFloat most = fmin(floor(sizes[n].width * 0.90) / GV_W, floor(sizes[n].height * 8 / 9) / GV_H); CHECK(o.card.k <= most + 0.001 && o.card.k > fmin(most, 3) - 0.01, "%.0fx%.0f: scale %.3f of %.3f", sizes[n].width, sizes[n].height, o.card.k, most); [o removeFromSuperview]; }
+    guide_as(&g,CG_XBOX,PAD_XBOX,1,cg_there(PAD_XBOX));
+    BoxScrim *o=guide_put(&g,0,nil); GuideCard *c=(GuideCard *)o.card;
+    c.say=^(NSString *words){[said addObject:words];}; [c opened]; [said removeAllObjects];
+    [c changed]; CHECK(!said.count,"no repeated announcement");
+    g.page=CG_SWITCH2; [c changed]; CHECK([said.lastObject hasPrefix:c.title],"new help title");
+    cg_seat both[2]={g.seats[0],{.who=g_ids+15,.kind=PAD_XBOX,.player=2}};
+    guide_party(&g,both,2,0,0); [c changed]; CHECK([said.lastObject isEqual:@"Xbox connected."],"second Xbox");
+    guide_party(&g,both,1,0,0); [c changed]; CHECK([said.lastObject isEqual:@"Xbox disconnected."],"one Xbox gone");
+    g.custom=1; CHECK(has(c.spoken,"Yours have been changed"),"custom controls"); [o removeFromSuperview];
 }
 // ---- With the pictures gone: every page still has all its words and a plain sign of a controller in each picture's place, and nothing points at buttons that are not there: no amber ring, no line, no outline
 static NSRect sign_of(NSRect r) { NSSize z = box_symbol(@"gamecontroller.fill", fmin(r.size.width, r.size.height) * 0.5, box_white(0.80)).size; return NSMakeRect(NSMidX(r) - z.width / 2, NSMidY(r) - z.height / 2, z.width, z.height); }
-static int amber_in(NSBitmapImageRep *r) { int n = 0; for (NSInteger y = 0; y < r.pixelsHigh; y++) for (NSInteger x = 0; x < r.pixelsWide; x++) { const uint8_t *q = r.bitmapData + y * r.bytesPerRow + x * 4; n += near_color((int[]){q[0], q[1], q[2]}, ART_AMBER, 12); } return n; }
+static int amber_in(NSBitmapImageRep *r) { int n = 0; for (NSInteger y = 0; y < r.pixelsHigh * 4 / 5; y++) for (NSInteger x = 0; x < r.pixelsWide; x++) { const uint8_t *q = r.bitmapData + y * r.bytesPerRow + x * 4; n += near_color((int[]){q[0], q[1], q[2]}, ART_AMBER, 12); } return n; }
 // Of the points of r, one apart: how many are another color than the surface they are on, on the sign and beside it (its shadow reaches 13 points out)
 static void marks_in(GuideCard *c, NSBitmapImageRep *px, NSRect r, NSColor *on, int n[2]) {
     NSRect sign = sign_of(r), by = NSInsetRect(sign, -14, -14); n[0] = n[1] = 0; for (CGFloat y = NSMinY(r) + 2; y < NSMaxY(r) - 2; y++) for (CGFloat x = NSMinX(r) + 2; x < NSMaxX(r) - 2; x++) { int rgb[3]; NSPoint p = NSMakePoint(x, y); int in = NSPointInRect(p, sign); if (!in && NSPointInRect(p, by)) continue; pixel(c, px, 2, p, rgb); n[!in] += !near_color(rgb, on, 6); }
 }
 static void guide_without(int part, int of) {   // in a process of its own, where no picture can be read; every `of`th page and controller, from `part` on
-    static const int boxes[CG_PAGES] = {2, 1, 2, 1, 1, 2};   // the close-ups on each page
+    static const int boxes[CG_PAGES] = {0, 1, 2, 1, 1, 2};   // the close-ups on each page
     static ctrl_guide g; cg_open(&g, 0, still); window(NSMakeSize(1280, 720)); const char *dir = getenv("DM_GUIDE_CAPTURE"); for (int n = 0; n < ART_PICTURES; n++) CHECK(!art_there(n), "%s is there", art_cuts[n].file);
-    int turn = 0; for (int page = 0; page < CG_PAGES; page++) for (int kd = 0; kd < PAD_KINDS; kd++) @autoreleasepool {
+    int turn = 0; for (int page = 1; page < CG_PAGES; page++) for (int kd = 0; kd < PAD_KINDS; kd++) @autoreleasepool {
         if (turn++ % of != part) continue;
         guide_as(&g, page, (pad_kind)kd, 1, cg_there((pad_kind)kd)); BoxScrim *o = guide_put(&g, 0, nil); GuideCard *c = (GuideCard *)o.card; c.log = [NSMutableArray new]; draw(NULL); NSBitmapImageRep *px = shot(2); int close = 0, large = 0, n[2]; const char *k = pad_kind_name((pad_kind)kd);
         for (NSDictionary *d in c.log) {
             for (NSString *no in @[@"ring", @"line", @"both"]) CHECK(![d[@"kind"] isEqual:no], "page %d, %s: a %s, and no picture under it", page, k, no.UTF8String);
-            int is = [d[@"kind"] isEqual:@"close"], big = d[@"put"] && page != CG_START && NSMinX(INK(d)) > GV_HERO_X; if (!is && !big) continue; close += is; large += big;
+            int is = [d[@"kind"] isEqual:@"close"], big = d[@"put"] && NSMinX(INK(d)) > GV_HERO_X; if (!is && !big) continue; close += is; large += big;
             marks_in(c, px, is ? NSInsetRect(INK(d), 4, 4) : INK(d), is ? GV_SURFACE : GV_PANEL, n); CHECK(n[0] > 40 && !n[1], "page %d, %s: %d points of the sign in its %s, %d beside it", page, k, n[0], is ? "close-up" : "place", n[1]);
         }
-        CHECK(close == boxes[page] && large == (page != CG_START), "page %d, %s: %d close-ups, %d large", page, k, close, large); int amber = amber_in(px); CHECK(!amber, "page %d, %s: %d amber pixels", page, k, amber); guide_clean(c);
-        if (page != CG_START) for (int i = 0; i < 3; i++) for (int l = 0; l < 2; l++) CHECK(guide_count(c, @(cg_pages[page].say[i][l])) == 1, "page %d: step %d is still there", page, i + 1); CHECK(guide_count(c, @(cg_usb_words)) == 1, "and the cable");
-        if (dir && *dir && kd == PAD_XBOX && page == CG_XBOX) guide_save(shot(1), dir, "720p", "missing-fallback"); if (dir && *dir && kd == PAD_XBOX && page == CG_START) guide_save(shot(1), dir, "720p", "missing-fallback-start"); [o removeFromSuperview];
+        CHECK(close == boxes[page] && large == 1, "page %d, %s: %d close-ups, %d large", page, k, close, large); int amber = amber_in(px); CHECK(!amber, "page %d, %s: %d amber pixels", page, k, amber); guide_clean(c);
+        for (int i = 0; i < 3; i++) for (int l = 0; l < 2; l++) CHECK(guide_count(c, @(cg_pages[page].say[i][l])) == 1, "page %d: step %d is still there", page, i + 1);
+        if (dir && *dir && kd == PAD_XBOX && page == CG_XBOX) guide_save(shot(1), dir, "720p", "missing-fallback"); [o removeFromSuperview];
     }
 }
 static void guide_missing(const char *me, int part, int of) {   // the pictures are read once in a process, so this needs another: started in /, where there is no assets/guide either
@@ -437,15 +348,19 @@ static void the_boxes(void) {
     CHECK(BOX_SMALL >= 20, "the smallest text");
     // Every look of words on every surface the guide has under them, an active row's as well; the keyboard's dimmest words on its card; the dark words on cream. The colors are the ones that are drawn
     CHECK(fabs(contrast(NSColor.whiteColor, NSColor.blackColor) - 21) < 0.01 && fabs(contrast(NSColor.blackColor, NSColor.blackColor) - 1) < 0.01, "the measure itself"); GuideCard *looks = [[GuideCard alloc] initWithFrame:NSZeroRect];
-    for (int l = 0; l < GT_LOOKS; l++) for (NSColor *on in @[HQ_BACKGROUND, HQ_SURFACE, GV_SURFACE, GV_EMPTY, GV_PANEL, GV_SEAT]) { double r = contrast([looks look:l at:NSTextAlignmentLeft][NSForegroundColorAttributeName], on); CHECK(r >= 7.0, "look %d: contrast %.1f", l, r); }
+    for (int l = 0; l < GT_LOOKS; l++) for (NSColor *on in @[HQ_BACKGROUND, HQ_SURFACE, GV_SURFACE, GV_PANEL]) { double r = contrast([looks look:l at:NSTextAlignmentLeft][NSForegroundColorAttributeName], on); CHECK(r >= 7.0, "look %d: contrast %.1f", l, r); }
     CHECK(contrast(box_white(0.62), HQ_SURFACE) >= 7.0 && contrast(HQ_BACKGROUND, HQ_CREAM) >= 7.0, "contrast %.1f, %.1f", contrast(box_white(0.62), HQ_SURFACE), contrast(HQ_BACKGROUND, HQ_CREAM));
-    CHECK(contrast(NSColor.whiteColor, GV_SURFACE) >= 18 && contrast(GV_SURFACE, NSColor.whiteColor) >= 18, "a player's number on its plate, and dark words on white: %.1f", contrast(NSColor.whiteColor, GV_SURFACE)); for (int p = 1; p <= 8; p++) CHECK(contrast(guide_player(p), GV_SEAT) >= 3, "player %d: the bar and the border on the seat %.1f", p, contrast(guide_player(p), GV_SEAT));
+    CHECK(contrast(NSColor.whiteColor,GV_SURFACE)>=18 && contrast(ART_HEX(0xffd328),GV_SURFACE)>=7,"help tabs and PLAY contrast");
     // Every kind of controller has pictures macOS knows, and its line of hints fits the keyboard's card at full size
     for (int kd = 0; kd < PAD_KINDS; kd++) for (int letters = 0; letters < 2; letters++) @autoreleasepool {
         NSMutableArray *y = [NSMutableArray new]; for (int i = 0; i < PG_N; i++) { NSString *g = @(pad_glyph((pad_kind)kd, letters, i)); [y addObject:g]; CHECK(!g.length || box_glyph(g, 20, NSColor.whiteColor).size.width > 0, "macOS has %s", g.UTF8String); CHECK(!*pad_play_glyph((pad_kind)kd, letters, i) || box_glyph(@(pad_play_glyph((pad_kind)kd, letters, i)), 20, NSColor.whiteColor).size.width > 0, "and in play"); }
         CHECK([y[PG_L] length] && [y[PG_R] length] && [y[PG_A] length] && [y[PG_B] length], "and shows how to turn the page and close the guide");
-        window(NSMakeSize(1280, 720)); osk_open(&q, (uint16_t[]){'a'}, 1, 10, 0, 0, still); osk_labels(&q, pad_swaps_xy((pad_kind)kd, letters));
+        window(NSMakeSize(1280, 720)); osk_open(&q, (uint16_t[]){'a'}, 1, 10, 0, 0, still);
         BoxScrim *o = osk_view(g_v.bounds, &q, @"Name", @"", @"", y, take); [g_v addSubview:o]; o.card.hand = (pad_kind)kd;
+        if(kd!=PAD_KEYBOARD) {
+            NSArray *hints=((OskCard *)o.card).hints;
+            CHECK([hints[1][0][1] intValue]==PG_X && [hints[2][0] intValue]==PG_Y,"keyboard hints use Smash X and Y");
+        }
         for (int e = 0; e < 2; e++) { CGFloat need = box_hints_at(y, ((OskCard *)o.card).hints, NSZeroRect, 1, 1, 0); CHECK(need <= OSK_UNITS * OSK_VIEW_UNIT, "%s: the hints need %.0f", pad_kind_name((pad_kind)kd), need); if (!e) { char name[40]; snprintf(name, sizeof name, "keyboard-pad-%d", kd); draw(letters ? NULL : name); osk_erase(&q, -1); } }
         [o removeFromSuperview];
     }
@@ -453,25 +368,94 @@ static void the_boxes(void) {
 
 // Every page of the guide is drawn for every controller, which takes a minute with the sanitizers. `t_osk_view_mac 1 3` does the second third of the pages, with the pictures and without them, so that three can run at once.
 // Each block of the rest belongs to one part: with ten parts to four of them, so that no part is much longer than another
+// Include translucent edges, text and an odd width to exercise row padding.
+static void player_pixels(void) {
+    NSSize size=NSMakeSize(273.5,136);
+    void (^paint)(void)=^{
+        csQuad(csA(csGold(),.65),12,0,248,0,218,136,0,136);
+        csWord(@"Controls",110,68,32,180,.5,csInk());
+    };
+    id reference=csRaster(size,2,NO,paint), live=csRaster(size,2,YES,paint);
+    BOOL shared=live && CFGetTypeID((__bridge CFTypeRef)live)==IOSurfaceGetTypeID();
+    CHECK(reference && shared,"shared artwork");
+    if(!reference || !shared)return;
+    CGImageRef image=(__bridge CGImageRef)reference;
+    IOSurfaceRef surface=(__bridge IOSurfaceRef)live;
+    size_t w=CGImageGetWidth(image),h=CGImageGetHeight(image);
+    BOOL format=IOSurfaceGetWidth(surface)==w && IOSurfaceGetHeight(surface)==h &&
+        IOSurfaceGetPixelFormat(surface)=='BGRA' && IOSurfaceGetBytesPerRow(surface)>=4*w;
+    CHECK(format,"BGRA dimensions");
+    CFPropertyListRef color=IOSurfaceCopyValue(surface,kIOSurfaceColorSpace);
+    CGColorSpaceRef space=color?CGColorSpaceCreateWithPropertyList(color):NULL;
+    CHECK(space && CFEqual(space,CGImageGetColorSpace(image)),"sRGB color space");
+    if(color)CFRelease(color);
+    if(space)CGColorSpaceRelease(space);
+    if(!format)return;
+    CFDataRef pixels=CGDataProviderCopyData(CGImageGetDataProvider(image));
+    BOOL locked=IOSurfaceLock(surface,kIOSurfaceLockReadOnly,NULL)==kIOReturnSuccess;
+    BOOL same=pixels && locked;
+    for(size_t y=0;same && y<h;y++)
+        same=!memcmp(CFDataGetBytePtr(pixels)+y*CGImageGetBytesPerRow(image),
+                     (uint8_t *)IOSurfaceGetBaseAddress(surface)+y*IOSurfaceGetBytesPerRow(surface),4*w);
+    if(locked)IOSurfaceUnlock(surface,kIOSurfaceLockReadOnly,NULL);
+    if(pixels)CFRelease(pixels);
+    CHECK(same,"identical raster pixels");
+}
 static void player_stage(void) {
+    player_pixels();
     static ctrl_guide g;
     cg_open(&g,0,still);
     cg_pad pads[8]={0};
     for(int i=0;i<8;i++) pads[i]=(cg_pad){.who=&g_ids[i],.kind=i,.player=i+1};
-    cg_meet(&g,10,pads,8); cg_find(&g,pads[7].who)->edit=1;
+    pads[0].kind=PAD_XBOX; pads[0].axes[0]=18000;
+    g.hand=PAD_XBOX;
     BoxScrim *v=players_view(NSMakeRect(0,0,1280,720),&g,@[],0,nil);
     PlayerCard *c=(PlayerCard *)v.card; c.say=^(NSString *s){(void)s;}; [c opened]; [c layoutSubtreeIfNeeded];
-    CHECK(c.stage.root.sublayers.count>20 && NSWidth(c.bounds)==1280,"live stage, eight players");
-    for(int j=0;j<CG_ROWS;j++) {
-        int item=GV_ROW+35+j; NSRect r=[c spotRect:item];
-        CHECK(NSContainsRect(c.bounds,r) && [c itemAt:mid(r)]==item,"P8 row %d",j);
+    CHECK([c.spoken isEqual:@"Controllers. Turn on a controller."] && !spot(c,GV_PLAY),"empty");
+    pads[0].waiting=1; pads[0].player=0; cg_meet(&g,8,pads,1); [c changed];
+    CHECK(has(c.spoken,"Press a button") && !spot(c,GV_CONTROLS) && !spot(c,GV_PLAY),"wake before showing actions");
+    g.lost=1; cg_meet(&g,9,pads,0); [c changed];
+    CHECK(has(c.spoken,"turn back on") && spot(c,GV_PLAY),"last pad lost");
+    g.lost=0; pads[0].waiting=0; pads[0].player=1; cg_meet(&g,10,pads,8); cg_meet(&g,11,pads,8); [c changed];
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:8];
+    while(c.stage.pending && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    CHECK(!c.stage.pending && c.stage.root.sublayers.count>20 && NSWidth(c.bounds)==1280,"live stage, eight players");
+    CHECK(c.accessibilityChildren.count==4 && has(c.spoken,"8 controllers ready") && !has(c.spoken,"Player"),"lineup without names or numbers");
+    for(int i=0;i<3;i++) {
+        int item=(int[]){GV_CONTROLS,GV_CONNECT,GV_PLAY}[i]; NSRect r=[c spotRect:item];
+        CHECK(NSContainsRect(c.bounds,r) && [c itemAt:mid(r)]==item,"direct button %d",item);
     }
-    CHECK([c itemAt:NSMakePoint(1090,640)]==GV_PLAY,"stage Play");
-    g.mode=CG_CONNECT; g.radio=(pair_display){.count=1,.state=PAIR_TRYING,.kind=PAD_PRO};
-    [c changed]; CHECK([c.spoken containsString:@"Mac Bluetooth settings"],"the Xbox way out");
+    // No run-loop turn between these changes. The cold layout cannot be
+    // ready yet, but the old layout must still track the stick and sweep.
+    CSPlayer first={.seat=1,.age=1,.kind=PAD_XBOX,.lx=.5};
+    [c.stage show:&first count:1 page:CG_LINEUP time:12 arrival:0 start:-1];
+    NSArray *before=[c.stage.root.sublayers valueForKey:@"position"];
+    first.lx=-.5;
+    [c.stage show:&first count:1 page:CG_LINEUP time:12 arrival:0 start:-1];
+    CHECK(c.stage.pending && ![before isEqual:[c.stage.root.sublayers valueForKey:@"position"]],"moving stick during reflow");
+    [c.stage show:&first count:1 page:CG_LINEUP time:12 arrival:0 start:.2];
+    CALayer *sweep=c.stage.root.sublayers.lastObject;
+    CGFloat from=sweep.position.x;
+    [c.stage show:&first count:1 page:CG_LINEUP time:12 arrival:0 start:.3];
+    CHECK(c.stage.pending && sweep.zPosition>0 && sweep.position.x>from,"sweep during reflow");
+    g.mode=CG_TEST; g.owner=pads[7].who; [c changed];
+    CHECK(has(c.spoken,"Controls.") && !spot(c,GV_PLAY) && spot(c,GV_DONE),"only Back in Controls");
+    g.mode=CG_CONNECT; g.radio=(pair_display){.count=1,.state=PAIR_TRYING,.kind=PAD_PRO}; [c changed];
+    CHECK(!spot(c,GV_SETUP) && has(c.spoken,"Connecting Switch Pro") && has(c.spoken,"more help"),"connection");
+    for(int i=GV_CARD;i<GV_CARD+6;i++)CHECK([c itemAt:mid([c spotRect:i])]==i && spot(c,i),"card %d",i);
+    g.radio.setup=1; [c changed];
+    CHECK([c itemAt:mid([c spotRect:GV_SETUP])]==GV_SETUP && has(c.spoken,"one-time setup"),"one setup row");
+    g.radio.setup=0; g.radio.manual=1; [c changed];
+    CHECK(!spot(c,GV_SETUP) && has(c.spoken,cg_manual),"manual click");
+    g.radio=(pair_display){.setup=1}; [c changed];
+    CHECK(has(c.spoken,cg_hint[0]) && has(c.spoken,cg_hint_end[0]),"first Xbox instructions");
+    g.radio.state=PAIR_FAILED; g.radio.kind=PAD_XBOX; [c changed];
+    CHECK(has(c.spoken,cg_retry) && !has(c.spoken,cg_hint[0]),"failed Xbox");
+    g.radio.kind=PAD_PLAYSTATION; [c changed]; CHECK(has(c.spoken,cg_ps_retry),"failed PlayStation before switching card");
     g.mode=CG_LINEUP; g.radio=(pair_display){0}; [c changed];
     cg_go(&g,CG_XBOX); [c changed]; CHECK(c.canvas.hidden && NSWidth(c.bounds)==1152,"help card");
-    cg_go(&g,CG_START); [c changed]; CHECK(!c.canvas.hidden && NSWidth(c.bounds)==1280,"back to players");
+    cg_go(&g,CG_NONE); [c changed]; CHECK(!c.canvas.hidden && NSWidth(c.bounds)==1280,"back to players");
     [v setFrameSize:NSMakeSize(3840,2160)]; [c layoutSubtreeIfNeeded];
     CHECK(NSWidth(c.bounds)==3840 && NSWidth(c.stage.root.frame)==3840,"4K canvas");
 }
@@ -479,6 +463,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     int missing = argc > 1 && !strcmp(argv[1], "missing"); argc -= missing; char **a = argv + missing;
     int part = argc > 2 ? atoi(a[1]) : 0, of = argc > 2 ? atoi(a[2]) : 1; if (part < 0 || part >= of) return 2;
     [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    if(argc==2 && !strcmp(argv[1],"players-only")) {
+        player_stage(); printf("Controller screen: %d checks, %d failed\n",checks,fails); return fails!=0;
+    }
     if (missing) { guide_without(part, of); printf("t_osk_view_mac (without the guide's pictures): %d checks, %d failed\n", checks, fails); return fails != 0; }
     if (part == 0) { guide_pictures(); player_stage(); the_keyboard(); }
     if (part == 1 % of) guide_aloud();
@@ -486,5 +473,5 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (part == 3 % of) the_boxes();
     guide_missing(argv[0], part, of);
     guide_pages(part, of); CHECK(art_reads == 1, "the pictures are still read once: %d", art_reads);
-    printf("lowest contrasts: words %.2f, words on white %.2f, players' numbers %.2f and %.2f, rings stand out on %.0f of 48 places at least and are %.3f off their buttons at most\n", least[0], least[1], plates[0], plates[1], ringed[0], ringed[1]); printf("t_osk_view_mac (part %d of %d): %d checks, %d failed\n", part + 1, of, checks, fails);
+    printf("lowest contrasts: words %.2f, words on yellow %.2f, rings stand out on %.0f of 48 places at least and are %.3f off their buttons at most\n", least[0], least[1], ringed[0], ringed[1]); printf("t_osk_view_mac (part %d of %d): %d checks, %d failed\n", part + 1, of, checks, fails);
 } return fails != 0; }

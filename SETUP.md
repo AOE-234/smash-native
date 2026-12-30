@@ -111,11 +111,11 @@ brew install --cask dotnet-sdk
 Way 2 cannot finish end-to-end from a fresh checkout because these inputs are expected on disk and are **not** in this repository:
 
 - **Unexplained recorded pipelines (`build/gfxlist/unexplained.tsv`):** `tools/gfxlist/build_list.py:35,64,92` reads `build/gfxlist/unexplained.tsv`.
-- **Starting save folder (`save/from-smash-couch`):** `tools/make_app.sh:56` copies `save/from-smash-couch` into `Contents/Resources/progress` and aborts if absent.
-- **Third-party licence files under `upstream/`:** `tools/make_app.sh:58` copies `upstream/OpenSmash-Ultimate/LICENSE` and `upstream/MacNativeGames/LICENSE` and aborts if missing (both texts exist in `engine/dm/third_party/` instead).
-- **Step 1 app icon path:** `tools/make_app.sh:57` copies `app/Smash Step 1.app/Contents/Resources/AppIcon.icns`.
-- **Hardcoded shader library hash (`b-14a987267e99.img`):** `tools/make_app.sh:9`, `tools/finish_pipelines.py:29`, `tools/check_app.sh`, and `docs/verify.md:155` expect shader version `14a987267e99`.
-- **Incremental updater (`tools/install_app.sh`):** `tools/install_app.sh:11-12` hardcodes two specific SHA-1s and a backup path (`build/app-backup-2026-12-28-couch/Smash.app`); for a first install, copy `build/app-final/Smash.app` directly.
+- **Starting save folder (`save/from-smash-couch`):** `tools/make_app.sh:61` copies `save/from-smash-couch` into `Contents/Resources/progress` and aborts if absent.
+- **Third-party licence files under `upstream/`:** `tools/make_app.sh:63` copies `upstream/OpenSmash-Ultimate/LICENSE` and `upstream/MacNativeGames/LICENSE` and aborts if missing (both texts exist in `engine/dm/third_party/` instead).
+- **Step 1 app icon path:** `tools/make_app.sh:62` copies `app/Smash Step 1.app/Contents/Resources/AppIcon.icns`.
+- **Hardcoded shader library hash (`b-14a987267e99.img`):** `tools/make_app.sh:14`, `tools/finish_pipelines.py:28`, `tools/check_app.sh`, and `docs/verify.md:152` expect shader version `14a987267e99`.
+- **Incremental updater (`tools/install_app.sh`):** `tools/install_app.sh:13-14` hardcodes two specific SHA-1s (`3ab494f8fcf900097a2d28131fd6c3ddc6de28ac` for the candidate and `fe8131ed11f22b478eb5dd953b728886c9ecb14f` for the backup), a candidate path (`build/app/Super Smash Bros. Ultimate.app`), and a backup path (`build/app-backup-before-smooth/Super Smash Bros. Ultimate.app`); for a first install, copy `build/app-final/Super Smash Bros. Ultimate.app` directly.
 - **Fighter-pick reference (`tools/eight_picks.txt`):** Removed because it held tiny samples of game pictures; `tools/compare_eight.py --picks` expects it.
 
 ### Way 2 commands in order
@@ -158,16 +158,16 @@ Place your base game, Ver. 13.0.5 update, and all 99 DLC add-ons flat in `game/b
    ./tools/end_runs.sh
    ```
    Wait for `all of them kept` with no `[RED]` before running `./tools/end_runs.sh`.
-6. **Build native binary, pack `Smash.app`, and run release verification (2.5–4 min):**
+6. **Build native binary, pack `Super Smash Bros. Ultimate.app`, and run release verification (2.5–4 min):**
    ```zsh
-   ~/bin/build-lock.zsh --slot --wait 3600 -- zsh -c './tools/make_native.sh && ./tools/make_app.sh "$PWD/build/app-final" && ./tools/check_app.sh --release build/app-final/Smash.app'
+   ~/bin/build-lock.zsh --slot --wait 3600 -- zsh -c './tools/make_native.sh && PAIR_SIGN_ID="<your signing identity>" ./tools/make_app.sh "$PWD/build/app-final" && ./tools/check_app.sh --release "build/app-final/Super Smash Bros. Ultimate.app"'
    ```
-   Expect `PASS: every check`.
+   Expect `PASS: every check`. `tools/make_app.sh` packs `Super Smash Bros. Ultimate.app` (the program inside is still `Smash`, bundle ID `local.player.smash`) together with `Contents/Helpers/Controller Helper.app`. A real Apple-issued signing certificate passed as `PAIR_SIGN_ID` (`tools/controller_sign.sh`) is required for `--release` and hands-free Bluetooth pairing; omitting `PAIR_SIGN_ID` produces a working ad-hoc build without hands-free pairing (verify it with `--with-tests` or `--bundle-only` instead of `--release`).
 7. **Install:**
    ```zsh
    mkdir -p "$HOME/Desktop/Games"
-   cp -Rcp build/app-final/Smash.app "$HOME/Desktop/Games/Smash.app"
-   ./tools/check_app.sh --bundle-only "$HOME/Desktop/Games/Smash.app"
+   cp -Rcp "build/app-final/Super Smash Bros. Ultimate.app" "$HOME/Desktop/Games/Super Smash Bros. Ultimate.app"
+   ./tools/check_app.sh --bundle-only "$HOME/Desktop/Games/Super Smash Bros. Ultimate.app"
    ```
 
 ---
@@ -175,7 +175,8 @@ Place your base game, Ver. 13.0.5 update, and all 99 DLC add-ons flat in `game/b
 ## First start and controllers
 
 - Way 2 writes saves and logs to `~/Library/Application Support/Smash` and screenshots to `~/Pictures/Smash`.
-- On launch in Way 2, the controller screen shows a card per player, lets players move to another place or leave, and lets you connect controllers from inside the app (`engine/dm/host/ctrl_stage_mac.h`). Note: connecting real controllers with this redesigned screen has not been tried yet.
+- On launch in Way 2, the controller screen is simpler, with fewer settings, one place per player, and no player names (`engine/dm/host/ctrl_stage_mac.h`). Pages use Smash's default buttons by place (on an Xbox controller, B chooses and starts, and A goes back). Its pictures are painted off the main thread into `IOSurface` buffers—measured on one Mac at 4K, 120 Hz, a controller joining no longer stops the picture for about 0.1 s, and the first screen's pictures (about 213 MiB) are freed when it closes instead of staying until the game quits.
+- To connect a controller from inside the app, hold the controller's pairing button on this screen. For Xbox Bluetooth pairing, the bundled Controller Helper (`tools/pair_helper`, copied to `~/Library/Application Support/Controller Helper/Controller Helper.app` when signed) presses **Connect** in macOS's own Bluetooth window (`BluetoothUIServer`) after a one-time Accessibility permission (on macOS 27.3+, the app shows setup steps to grant scoped access to `BluetoothUIServer` in System Settings). Hands-free pairing needs a real Apple-issued signing certificate given as `PAIR_SIGN_ID` (`tools/controller_sign.sh`); an ad-hoc build works, but without hands-free. Tried with one Xbox controller in a separate test app, not yet in the finished app, and with no other kind.
 - The on-screen keyboard, in-game help/notice pages, and host dialogs can all be operated with a controller alone.
 - **After any macOS update (Way 2):** run `./tools/check_macos.sh` before playing. Major macOS upgrades require rebuilding the 83 pipeline archives ([docs/verify.md](docs/verify.md), Section 4).
 

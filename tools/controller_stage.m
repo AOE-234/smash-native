@@ -1,66 +1,39 @@
 // Headless proof sheets and a deterministic silent demonstration. Run from the
-// project root with assets/guide present. No NSApplication or window.
-// clang -O1 -fobjc-arc -Wall -Wno-unused-function -Iengine/dm/host -framework Cocoa -framework QuartzCore -framework ImageIO tools/controller_stage.m -o build/stage
+// project root with assets/guide present. No window. Only the setup and help views initialize AppKit.
+// clang -O1 -fobjc-arc -Wall -Wno-unused-function -Iengine/dm/host -framework Cocoa -framework QuartzCore -framework IOSurface -framework ImageIO tools/controller_stage.m -o build/stage
 // build/stage OUTPUT_DIR [PAGE (0 = all)] [SCALE (2 = 4K)]
+// build/stage guide|steps OUTPUT.png
 // build/stage frames OUTPUT_DIR FRAME...   (640 px storyboard)
 // build/stage help OUTPUT_DIR SECOND...    (640 px pairing sequence)
 // build/stage film | ffmpeg -f rawvideo -pixel_format bgra -video_size 1920x1080 -framerate 60 -i pipe:0 -an -vf scale=out_color_matrix=bt709 -c:v libx264 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -crf 15 -preset fast -threads 5 -movflags +faststart -n OUTPUT.mp4
-#import "ctrl_stage_mac.h"
+#import "ctrl_players_mac.h"
+#import "pair_helper/setup.h"
 #include <stdio.h>
-static CSPlayer player(int seat,pad_kind k,NSString *name) {
-    return (CSPlayer){.seat=seat,.kind=k,.age=4,.name=name};
+static CSPlayer player(int seat,pad_kind k) {
+    return (CSPlayer){.seat=seat,.kind=k,.age=4};
 }
 static void still(CSStage *scene,int page) {
-    CSPlayer p[8]={player(1,PAD_XBOX,@"the player"),player(2,PAD_PLAYSTATION,@"Sam"),player(3,PAD_PRO,@"Mia")};
-    int n=2;
-    p[0].lx=.87;p[0].ly=-.55;p[0].rt=.54;p[0].keys=DM_BTN_B;p[0].response=1;
+    pad_kind kinds[]={PAD_XBOX,PAD_PLAYSTATION,PAD_PRO,PAD_JOYCONS,PAD_JOYCON_L,PAD_PRO2,PAD_JOYCONS2,PAD_JOYCON2_R};
+    CSPlayer p[8]; for(int i=0;i<8;i++)p[i]=player(i+1,page==3?PAD_XBOX:kinds[i]);
+    int n=page==1?1:page==2?2:page==3||page==5?4:page==4?8:page==6?1:page==7?2:0;
+    if(page==2 || page==4 || page==6){p[0].lx=.7;p[0].ly=-.55;p[0].rt=.62;p[0].keys=DM_BTN_B;p[0].response=1;}
+    if(page==4){p[3].keys=DM_BTN_A;p[3].response=1;p[5].keys=DM_BTN_L;}
+    if(page==7)p[1].lost=YES;
     scene.radio=(pair_display){.hand=PAD_XBOX};
-    if(page==2||page==9) {
-        n=4;
-        NSArray *names=@[@"the player",@"Sam",@"Jacqueline",@"Noah"];
-        for(int i=0;i<n;i++) {
-            p[i]=player(i+1,page==9&&i==2?PAD_PRO:PAD_XBOX,page==2?names[i]:nil);
-            p[i].response=1;p[i].keys=1<<((i+1)%4);
-        }
-        p[0].lx=-.88;p[0].ly=-.35;p[0].rt=.6;p[1].ry=.93;p[1].keys|=DM_BTN_L;
-        p[2].keys|=DM_BTN_RIGHT;p[3].lt=1;p[3].rx=-.91;
-        if(page==9) {
-            p[0]=player(1,PAD_XBOX,nil); p[2]=player(3,PAD_PRO,nil);
-            p[0].editing=p[2].editing=YES;p[2].row=1;
-            p[1].keys=DM_BTN_Y|DM_BTN_L;
-        }
+    if(page>=10) {
+        BOOL ps=page>=14 && page<=17;
+        int state=(page-10)%4;
+        scene.radio=(pair_display){.hand=PAD_XBOX,.kind=ps?PAD_PLAYSTATION:PAD_XBOX,
+            .focus=ps,.air=page==18,.setup=page==10,.count=state==1,
+            .state=(int[]){PAIR_NONE,PAIR_TRYING,PAIR_READY,PAIR_FAILED}[state],
+            .connected=state==2?(1u<<ps):0,.failed=state==3};
     }
-    if(page==3||page==10||page==20) {
-        n=8;
-        pad_kind kinds[]={PAD_XBOX,PAD_PLAYSTATION,PAD_PRO,PAD_JOYCONS,PAD_JOYCON_L,PAD_PRO2,PAD_JOYCONS2,PAD_JOYCON2_R};
-        for(int i=0;i<n;i++)p[i]=player(i+1,kinds[i],nil);
-        p[0].name=@"the player";p[2].name=@"Mia";p[5].name=@"Noah";
-        p[0].response=1;p[0].keys=DM_BTN_B;p[0].lx=-.9;
-        p[3].response=1;p[3].keys=DM_BTN_Y;p[4].response=1;p[4].lx=.89;
-        if(page==10||page==20){p[7].editing=YES;p[7].row=page==20?CG_LINK:CG_CONTROLS;}
-        else {p[7].response=1;p[7].keys=DM_BTN_A;}
-    }
-    if(page==4||page==7||page==15)n=0;
-    if(page==5){p[0].keys=DM_BTN_A;p[0].rt=1;p[0].hold=0;}
-    if(page==6){p[0]=player(1,PAD_XBOX,@"the player");p[0].editing=YES;p[1].response=1;p[1].keys=DM_BTN_Y;p[1].rx=.9;p[1].ry=-.23;}
-    if(page==8){p[1].connectHold=-.64;p[1].keys=DM_BTN_Y|DM_BTN_L;p[1].rx=.87;p[1].ry=-.53;p[1].rt=.64;}
-    if(page==11){p[0]=player(1,PAD_XBOX,@"the player");p[0].keys=DM_BTN_X;p[0].reassign=.67;p[0].response=1;p[1].lost=YES;}
-    if(page==12)n=1;
-    if(page==13){n=3;p[2].age=-1;p[2].name=nil;}
-    if(page==14){p[0]=player(1,PAD_XBOX,@"the player");p[1].keys=DM_BTN_B;p[1].response=1;p[1].waiting=YES;}
-    if(page>=16 && page<=18) {
-        scene.radio=(pair_display){.hand=PAD_XBOX,.focus=1,.kind=PAD_PLAYSTATION,.state=page==16?PAIR_TRYING:page==17?PAIR_READY:PAIR_FAILED,
-                                  .count=page==16,.connected=page==17?3:1,.failed=page==18};
-        page=15;
-    } else if(page==19) {
-        p[1].connecting=YES; p[1].age=-1; p[1].name=nil;
-    }
-    [scene show:p count:n page:page time:page==7?9:0 arrival:5 start:-1];
+    [scene show:p count:n page:page==6?CG_TEST:page>=10?CG_CONNECT:CG_LINEUP time:page==9?9:0 arrival:5 start:-1];
 }
 static NSArray *titles(void) {
-    return @[@"1 Two players",@"2 Four Xbox controllers",@"3 Eight players",@"4 Turn on a controller",@"5 My controller",@"6 My name and place",
-        @"4b Help after eight seconds",@"5b My controller - P2",@"6b Two menus",@"6c P8 editing",
-        @"8 Lost in a fight",@"9 One player",@"10 Before the first press",@"11 Waiting for P2",@"12 Connect a controller",@"12b Connecting",@"12c Connected",@"12d Could not connect",@"13 Connecting in lineup",@"14 P8 connecting menu"];
+    return @[@"01 One",@"02 Two",@"03 Four",@"04 Eight",@"05 Four kinds",@"06 Controls",@"07 Lost",
+        @"08 Empty",@"09 Empty help",@"10 Xbox",@"11 Xbox connecting",@"12 Xbox connected",@"13 Xbox failed",
+        @"14 PlayStation",@"15 PlayStation connecting",@"16 PlayStation connected",@"17 PlayStation failed",@"18 Bluetooth off"];
 }
 static int draw(CSStage *scene,NSString *out,BOOL video) {
     int w=round(1920*scene.density),h=round(1080*scene.density);
@@ -88,8 +61,8 @@ static void face(CSPlayer *p,int i,double t,double a,double b) {
 }
 static void demo(CSStage *stage,int frame) {
     double t=frame/60.;
-    CSPlayer p[]={player(1,PAD_XBOX,@"the player"),player(2,PAD_PLAYSTATION,@"Sam"),player(3,PAD_PRO,@"Mia"),
-        player(4,PAD_JOYCONS,@"Noah"), player(5,PAD_XBOX,nil)};
+    CSPlayer p[]={player(1,PAD_XBOX),player(2,PAD_PLAYSTATION),player(3,PAD_PRO),
+        player(4,PAD_JOYCONS), player(5,PAD_XBOX)};
     double arrivals[]={1.3,5.5,8,10.1,12.2};
     int n=0;
     for(int i=0;i<5;i++) {
@@ -121,18 +94,13 @@ static void demo(CSStage *stage,int frame) {
     if(t>=11.8&&t<12.56)p[2].keys|=DM_BTN_R;
     face(p+3,0,t,11.29,11.74);face(p+4,3,t,13.05,13.5);
     face(p,2,t,14,14.23);
-    p[0].editing=(t>=14.25&&t<15.9)||(t>=21.1&&t<21.87);
-    p[0].row=t<14.79?0:t<15.12?1:2;
-    if(t>=15.68&&t<15.9)p[0].keys|=DM_BTN_A;
-    if(t>=21.71&&t<21.87)p[0].keys|=DM_BTN_B;
-    int page=(t>=15.9&&t<21.1)?5:0;
+    int page=(t>=14.23&&t<21.1)?CG_TEST:CG_LINEUP;
     if(t>=16.47&&t<19.54){
-        // Tap every control, including both exit gestures and Menu. No hold.
+        // Tap every control, including Menu.
         double u=t-16.47;
         unsigned seq[]={DM_BTN_B,DM_BTN_A,DM_BTN_X,DM_BTN_Y,DM_BTN_L,DM_BTN_R,DM_BTN_PLUS,DM_BTN_MINUS,
             DM_BTN_LEFT,DM_BTN_UP,DM_BTN_RIGHT,DM_BTN_DOWN,DM_BTN_LS,DM_BTN_RS,DM_BTN_R|DM_BTN_L};
         p[0].keys|=seq[MIN(14,(int)(u*5))];
-        if(p[0].keys==DM_BTN_L||p[0].keys==DM_BTN_R)p[0].connectHold=(p[0].keys==DM_BTN_L?-1:1)*fmod(u,.2)/.8;
         if(p[0].keys==DM_BTN_B)p[0].hold=fmod(u,.2)/.8;
         p[0].lx=.9*cos(u*4);p[0].ly=.9*sin(u*4);p[0].rx=.85*sin(u*5);p[0].ry=.85*cos(u*5);
         p[0].lt=csUnit(sin(u*4));p[0].rt=csUnit(-sin(u*4));
@@ -146,14 +114,37 @@ static void demo(CSStage *stage,int frame) {
     }
     [stage show:p count:n page:page time:t arrival:since start:t-23.4];
 }
+// build/stage steps OUTPUT.png — draw the actual shared view without a panel,
+// pasteboard request, helper launch, activation or System Settings.
+static int stepsPicture(NSString *file,BOOL help) {
+    [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    ctrl_guide guide={.page=CG_XBOX,.hand=PAD_XBOX,.phase=CG_OPEN,.nseats=1,.seats={{.player=1,.kind=PAD_XBOX}}};
+    GuideCard *card=help?[[GuideCard alloc] initWithFrame:NSMakeRect(0,0,GV_W,GV_H)]:nil;
+    if(card) { card->g=&guide; card.k=1; }
+    NSView *view=help?(NSView *)card:[CTSetupView new];
+    for(NSView *sub in view.subviews) {
+        if(!NSContainsRect(view.bounds,sub.frame)) { fprintf(stderr,"Setup view overflows.\n"); return 1; }
+    }
+    NSView *canvas=[[NSView alloc] initWithFrame:NSMakeRect(0,0,help?1280:768,help?720:432)];
+    [canvas addSubview:view];
+    [view setFrameOrigin:NSMakePoint((NSWidth(canvas.bounds)-NSWidth(view.bounds))/2,(NSHeight(canvas.bounds)-NSHeight(view.bounds))/2)];
+    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:3840 pixelsHigh:2160
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    rep.size=canvas.bounds.size;
+    if(help)canvas.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [canvas cacheDisplayInRect:canvas.bounds toBitmapImageRep:rep];
+    return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES]?0:1;
+}
 int main(int argc,char **argv) { @autoreleasepool {
     if(argc<2)return 2;
+    if(!strcmp(argv[1],"steps") && argc==3)return stepsPicture(@(argv[2]),NO);
+    if(!strcmp(argv[1],"guide") && argc==3)return stepsPicture(@(argv[2]),YES);
     if(!strcmp(argv[1],"help")) {
         if(argc<4)return 2;
-        CSStage *stage=[[CSStage alloc]initWithScale:1./3.];
+        CSStage *stage=[[CSStage alloc]initWithScale:1./3.]; stage.synchronous=YES;
         for(int i=3;i<argc;i++) @autoreleasepool {
             double t=atof(argv[i]);if(!isfinite(t)||t<0||t>1000)return 2;
-            [stage show:NULL count:0 page:4 time:t arrival:0 start:-1];
+            [stage show:NULL count:0 page:CG_LINEUP time:t arrival:0 start:-1];
             NSString *name=[@(argv[2]) stringByAppendingPathComponent:[NSString stringWithFormat:@"help-%05.1f.png",t]];
             if(draw(stage,name,NO))return 1;
         }
@@ -162,7 +153,7 @@ int main(int argc,char **argv) { @autoreleasepool {
     if(!strcmp(argv[1],"film")||!strcmp(argv[1],"frames")) {
         BOOL video=!strcmp(argv[1],"film");
         if(!video&&argc<4)return 2;
-        CSStage *stage=[[CSStage alloc]initWithScale:video?1:.3333333333];
+        CSStage *stage=[[CSStage alloc]initWithScale:video?1:.3333333333]; stage.synchronous=YES;
         for(int i=video?0:3;i<(video?1452:argc);i++) @autoreleasepool {
             int f=video?i:atoi(argv[i]);
             demo(stage,f);
@@ -174,7 +165,7 @@ int main(int argc,char **argv) { @autoreleasepool {
     NSArray *pages=titles();
     double scale=argc>3?atof(argv[3]):2;
     if(!isfinite(scale)||scale<.2||scale>2|| (argc>2 && (atoi(argv[2])<0 || atoi(argv[2])>(int)pages.count)))return 2;
-    CSStage *scene=[[CSStage alloc]initWithScale:scale];
+    CSStage *scene=[[CSStage alloc]initWithScale:scale]; scene.synchronous=YES;
     for(int i=1;i<=pages.count;i++) @autoreleasepool {
         if(argc>2 && atoi(argv[2]) && atoi(argv[2])!=i)continue;
         still(scene,i);

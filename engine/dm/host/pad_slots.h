@@ -11,7 +11,7 @@
 #include "dm_input.h"
 
 typedef struct {
-    const void *owner[DM_PLAYERS], *left[DM_PLAYERS * 2];
+    const void *owner[DM_PLAYERS];
     char last[DM_PLAYERS][64];
     const void *held[DM_PLAYERS * 2];   // owners holding a button across pad_slots_reset: wait for buttons == 0 before rejoining
 } pad_slots;
@@ -63,39 +63,10 @@ static int pad_slot_take_lowest(pad_slots *s, const void *owner, const char *nam
 }
 static int pad_slot_free(pad_slots *s, const void *owner) {
     for (size_t i = 0; owner && i < sizeof s->held / sizeof s->held[0]; i++) if (s->held[i] == owner) s->held[i] = NULL;
-    for (size_t i = 0; i < sizeof s->left / sizeof *s->left; i++) if (s->left[i] == owner) s->left[i] = NULL;
     int p = pad_slot_of(s, owner); if (p >= 0) s->owner[p] = NULL;
     return p;
 }
 static uint32_t pad_slot_mask(const pad_slots *s) {   // bit p: slot p is held
     uint32_t m = 0; for (int i = 0; i < DM_PLAYERS; i++) if (s->owner[i]) m |= 1u << i;
     return m;
-}
-
-// A voluntary departure forgets the place. A disconnect still remembers it.
-// The controller remains readable but cannot rejoin on the Leave press itself.
-static inline int pad_slot_left(const pad_slots *s, const void *who) {
-    for (size_t i = 0; who && i < sizeof s->left / sizeof *s->left; i++) if (s->left[i] == who) return 1;
-    return 0;
-}
-static inline int pad_slot_change(pad_slots *s, const void *who, int direction, int down) {
-    int p = pad_slot_of(s, who);
-    if (p < 0) return -1;
-    if (!direction) {
-        size_t i = 0;
-        while (i < sizeof s->left / sizeof *s->left && s->left[i]) i++;
-        if (i == sizeof s->left / sizeof *s->left) return p;
-        s->left[i] = who;
-        if (down) pad_slot_hold_until_release(s, who);
-        s->owner[p] = NULL; s->last[p][0] = 0;
-        return -1;
-    }
-    for (int i = 1; i < DM_PLAYERS; i++) {
-        int j = (p + i * direction + DM_PLAYERS) % DM_PLAYERS;
-        if (s->owner[j] || s->last[j][0]) continue;
-        s->owner[j] = who; s->owner[p] = NULL;
-        memcpy(s->last[j], s->last[p], sizeof s->last[p]); s->last[p][0] = 0;
-        return j;
-    }
-    return p;
 }

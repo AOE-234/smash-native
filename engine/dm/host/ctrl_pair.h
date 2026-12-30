@@ -9,8 +9,8 @@ typedef struct {
     uint64_t id;
     pad_kind kind;
     unsigned order, seen;
-    int state;
-    double found;
+    int state, paired, minor;
+    double found, observed;
 } pair_device;
 typedef struct {
     pair_device list[PAIR_LIMIT];
@@ -28,22 +28,33 @@ static inline void pair_enable(pair_queue *q,int open,int air) {
     if(!open)q->fallback=0;
     if(!pair_allowed(q))for(int i=0;i<PAIR_LIMIT;i++) if(q->list[i].id) q->list[i].state=PAIR_SKIP;
 }
+static inline int pair_gamepad(int major,int minor) {
+    return major==5 && (minor==1 || minor==2); // Exact class. Reject keyboard and pointer bits too.
+}
+// Only live inquiry responses reach this queue. Being saved is not a reason
+// to discard a fresh request, but is never a reason to start one either.
 static inline pair_device *pair_found(pair_queue *q,uint64_t id,int major,int minor,int paired,int connected,pad_kind k,double now) {
-    if(!pair_allowed(q)||!id||major!=5||(minor!=1 && minor!=2))return NULL; // Peripheral, Joystick or Gamepad only
+    if(!pair_allowed(q)||!id||!pair_gamepad(major,minor))return NULL;
     pair_device *d=pair_find(q,id);
     if(d)d->seen=q->scan;
-    if(paired || connected) { if(d && d->state==PAIR_QUEUED)d->state=PAIR_SKIP; return NULL; }
+    if(connected) { if(d && d->state==PAIR_QUEUED)d->state=PAIR_SKIP; return NULL; }
     if(d)return d;
     if(!(d=pair_find(q,0)))return NULL;
     q->fallback=0;
-    *d=(pair_device){.id=id,.kind=k,.seen=q->scan,.state=PAIR_QUEUED,.found=now,.order=++q->order};
+    *d=(pair_device){.id=id,.kind=k,.seen=q->scan,.state=PAIR_QUEUED,.found=now,.observed=now,
+                     .paired=paired,.minor=minor,.order=++q->order};
     return d;
 }
 static inline void pair_scan_done(pair_queue *q,int complete) {
-    if(!complete || !pair_allowed(q))return;
+    if(!pair_allowed(q))return;
     for(int i=0;i<PAIR_LIMIT;i++) {
         pair_device *d=q->list+i;
-        if(!d->id || d->seen==q->scan)continue;
+        if(!d->id)continue;
+        if(!complete) {
+            if(d->state==PAIR_QUEUED && d->seen==q->scan)*d=(pair_device){0};
+            continue;
+        }
+        if(d->seen==q->scan)continue;
         if(d->state==PAIR_SKIP || d->state==PAIR_FAILED || d->state==PAIR_READY) *d=(pair_device){0};
         else if(d->state==PAIR_QUEUED)d->state=PAIR_FAILED;
     }
@@ -79,7 +90,7 @@ static inline void pair_input(pair_queue *q,uint64_t id) {
 }
 
 typedef struct {
-    int state, air, count, failed, focus;
+    int state, air, count, failed, focus, setup, settingUp, manual, refresh, wake;
     pad_kind kind, hand, pending[8];
     uint32_t connected;
 } pair_display;

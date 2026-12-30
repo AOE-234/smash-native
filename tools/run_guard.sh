@@ -1,6 +1,6 @@
 # tools/run_guard.sh: loaded by the run scripts and tools/end_runs.sh (source it; it does nothing by itself). Ends test games, and only those that are proved to be one. Who a game is (its pid, the second it
 # started, its program) is read once, right after it was started, and kept in this script's own memory; just before every signal the process must still be exactly that one, so a reused pid or a pid file that was
-# changed since never leads to another program. The copy the player plays (Desktop/Games/Smash.app) is refused in any case, whatever a file says.
+# changed since never leads to another program. The copy the player plays (Desktop/Games, under either name) is refused in any case, whatever a file says.
 #   guard_run <folder>      before a game is started: the pid that comes to stand in <folder>/pid is this script's own
 #   guard_took              right after the start: reads and keeps who that game is; exit code 1 when there is none, or it cannot be shown to be the one that was started
 #   guard_step <command>    a long command or sleep that may be cut short: a signal ends it at once instead of after it
@@ -17,7 +17,22 @@
 #   guard_program <program> exit code 1, with words, when the engine's sources are newer than it: an old program says nothing about the engine of now. OLD=1 plays it all the same
 # and, in the script itself (an EXIT trap set in a function would belong to the function):   trap guard_end EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
 GUARD_P="${${(%):-%x}:A:h:h}"; GUARD_BUILD_RUNS="${GUARD_BUILD_RUNS:-$GUARD_P/build/runs}"; GUARD_APPS="$GUARD_BUILD_RUNS/.app-runs"   # .app-runs/<pid>: written by tools/app_run.sh
-GUARD_PLAYER="$HOME/Desktop/Games/Smash.app"   # never ended, by nothing in here
+SMASH_TITLE="Super Smash Bros. Ultimate"
+GUARD_PLAYER="$HOME/Desktop/Games/$SMASH_TITLE.app"
+# Read-only and test tools can be pointed at a pre-rename installation too.
+smash_bundle() {
+  if [[ -e "$1/$SMASH_TITLE.app" || ! -e "$1/Smash.app" ]]; then print -r -- "$1/$SMASH_TITLE.app"
+  else print -r -- "$1/Smash.app"; fi
+}
+guard_personal() {
+  local dir a
+  for dir in "${GUARD_PLAYER:h}" "$HOME/Desktop/Games"; do
+    for a in "$dir/Smash.app" "$dir/$SMASH_TITLE.app"; do
+      [[ "${1:l}" == "${a:l}" || "$1" -ef "$a" ]] && return 0
+    done
+  done
+  return 1
+}
 typeset -ga GUARD_NEW GUARD_OWN GUARD_STEPS   # GUARD_NEW: "<time>:<state of the pid file>:<folder>" of a start whose game is not known yet; GUARD_OWN: the games, as guard_id prints them
 guard_id() {   # <pid>: who that is, "pid, start, program" with tabs between; nothing when no such process runs
   local l; [[ "$1" == <2-> ]] || return 1; l="$(LC_ALL=C ps -ww -o lstart= -o comm= -p "$1" 2> /dev/null)"
@@ -27,7 +42,7 @@ guard_is() { [ -n "$1" ] && [ "$(guard_id "${1%%$'\t'*}")" = "$1" ]; }   # <who>
 guard_start() { LC_ALL=C date -j -f '%a %b %d %T %Y' "${${(ps:\t:)1}[2]}" +%s 2> /dev/null; }   # <who>: when it started, in seconds
 guard_player() {   # <who>: is it the copy the player plays? By the name it runs under, and by the files of the program itself (a link or a changed name hides nothing)
   local x b; for x in "${1##*$'\t'}" ${(f)"$(lsof -a -p "${1%%$'\t'*}" -d txt -Fn 2> /dev/null)"}; do x="${x/#n\///}"
-    [[ "${x:l}" == "${GUARD_PLAYER:l}"/* ]] && return 0; b="${x%/Contents/MacOS/*}"; [[ "$b" != "$x" && "$b" -ef "$GUARD_PLAYER" ]] && return 0; done; return 1
+    b="${x%%/Contents/*}"; [[ "$b" != "$x" ]] && guard_personal "$b" && return 0; done; return 1
 }
 guard_owns() {   # <pid> <folder>: was it started for that folder? Its environment says so (DM_CTL, DM_ROOT: app_run.sh and run_dev.sh give both), or it works or has a file open in there
   local e f r; e=" $(ps eww -o command= -p "$1" 2> /dev/null) "; f="$(lsof -a -p "$1" -Fn 2> /dev/null)"$'\n'
@@ -74,7 +89,7 @@ game_of() {   # <pid file>: who the game is that it names, while it still runs (
   local p s c r w m; [ -s "$1" ] || return 1; IFS=$'\t' read -r p s c r < "$1"; w="$(guard_id "$p")"; [ -n "$w" ] || return 1
   if [ -n "$s" ]; then [ "$w" = "$p"$'\t'"$s"$'\t'"$c" ] || return 1
   else
-    c="${w##*$'\t'}"; [[ "$c" == *dmhost || "$c" == *sandbox-exec || "$c" == */Smash*.app/Contents/MacOS/* ]] || return 1
+    c="${w##*$'\t'}"; [[ "$c" == *dmhost || "$c" == *sandbox-exec || "$c" == */Smash*.app/Contents/MacOS/* || "$c" == *"/$SMASH_TITLE.app/Contents/MacOS/"* ]] || return 1
     s="$(guard_start "$w")"; m="$(/usr/bin/stat -f %m "$1")"; [ -n "$s" ] && [ -n "$m" ] && (( s <= m + 2 && m - s < 60 )) || return 1
     [[ "$c" != *.app/Contents/MacOS/* ]] || guard_owns "$p" "${1:h}" || return 1; fi
   guard_player "$w" && { echo "REFUSED: $1 names pid $p, the copy the player plays" >&2; return 1; }; echo "$w"
@@ -83,14 +98,18 @@ end_games() {   # <pid file> ...: ends the games they name. Exit code 1 when one
   local f w bad; local -a all; for f in "$@"; do w="$(game_of "$f")"; [ -n "$w" ] && all+=("$w"); done
   guard_stop "${(u)all[@]}"; bad=$?; for f in "$@"; do [[ "$f" == "$GUARD_APPS"/* ]] && [ -z "$(game_of "$f" 2> /dev/null)" ] && rm -f "$f"; done; return $bad
 }
-other_games() { ps -Axww -o pid=,comm= | while read -r p c; do case "$c" in */Smash.app/Contents/MacOS/*|*/Smash-Sweep.app/Contents/MacOS/*|*"/Smash Step 1.app/Contents/MacOS/"*|*/dmhost) echo "$p $c";; esac; done; }
-GUARD_AWAKE='caffeinate|Hotbar|powerd|WindowServer|dmhost|Smash|Smash-Sweep'   # what keeps the screen awake all day, or is a game and asked about by itself
+other_games() { ps -Axww -o pid=,comm= | while read -r p c; do case "$c" in *"/$SMASH_TITLE.app/Contents/MacOS/"*|*/Smash.app/Contents/MacOS/*|*/Smash-Sweep.app/Contents/MacOS/*|*"/Smash Step 1.app/Contents/MacOS/"*|*/dmhost) echo "$p $c";; esac; done; }
+GUARD_AWAKE='caffeinate|Hotbar|powerd|WindowServer|dmhost|Smash|Super Smash Bros\. Ultimate|Smash-Sweep'   # what keeps the screen awake all day, or is a game and asked about by itself
 guard_free() {
-  local a p c f x mine; local -a no
+  local a p c f x mine project="$GUARD_P"; local -a no
+  [[ ${project:h:t} == build && -d "${project:h:h}/app" ]] && project="${project:h:h}"
+  if [[ -e "$project/build/install-app.lock" ]]; then
+    (zmodload zsh/system && zsystem flock -t 0 "$project/build/install-app.lock") 2>/dev/null || no+=("Smash is being installed")
+  fi
   other_games | while read -r p c; do mine=0
     for f in "$GUARD_APPS/$p"(N) "$GUARD_BUILD_RUNS"/*/pid(N); do read -r x < "$f" 2> /dev/null; [ "${x%%[^0-9]*}" = "$p" ] && [ -n "$(game_of "$f" 2> /dev/null)" ] && { mine=1; break; }; done
     [ $mine = 1 ] || no+=("a Smash that no test opened (pid $p, ${c%%/Contents/*})"); done
-  a="$(ps -Axww -o comm=)"; [ -n "$a" ] || no+=("nobody can say what is open"); a="$(echo "$a" | grep -F "$HOME/Desktop/Games/" | grep -v '/Smash.app/' | head -1)"; [ -z "$a" ] || no+=("a game of the player's (${a##*/})")
+  a="$(ps -Axww -o comm=)"; [ -n "$a" ] || no+=("nobody can say what is open"); a="$(echo "$a" | grep -F "$HOME/Desktop/Games/" | grep -Fv -e '/Smash.app/' -e "/$SMASH_TITLE.app/" | head -1)"; [ -z "$a" ] || no+=("a game of the player's (${a##*/})")
   a="$(pgrep -fl 'wine(64)?-preloader|\.exe( |$)' | head -1 | LC_ALL=C cut -c1-80)"; [ -z "$a" ] || no+=("a Windows game ($a)")
   a="$(pmset -g assertions 2> /dev/null)"; [ -n "$a" ] || no+=("nobody can say what keeps the screen awake")
   a="$(echo "$a" | LC_ALL=C sed -nE 's/^ *pid [0-9]+\((.*)\): .* (PreventUserIdleDisplaySleep|NoDisplaySleepAssertion) named: "(.*)".*/\1: \3/p' | LC_ALL=C grep -avE "^($GUARD_AWAKE): " | head -1)"; [ -z "$a" ] || no+=("a film or a call (${a:0:80})")   # (C: macOS cuts long names in the middle of a letter, and sed then says nothing at all)
@@ -132,10 +151,10 @@ guard_took() {
   local n t d p w c s i bad=0; local -a new; new=("$GUARD_NEW[@]")
   for n in "$new[@]"; do t="${n%%:*}"; d="${n#*:*:}"; guard_unborn "$n" && { bad=1; continue; }
     p="$(< "$d/pid")"; w=""; [[ "$p" == <2-> ]] || { echo "$d/pid holds no pid"; bad=1; continue; }
-    for i in {1..50}; do w="$(guard_id "$p")"; c="${w##*$'\t'}"; [[ -z "$w" || "$c" == *dmhost || "$c" == */Smash*.app/Contents/MacOS/* ]] && break; sleep 0.1; done   # (a run of run_dev.sh is env, nohup and sandbox-exec first, under the same pid)
+    for i in {1..50}; do w="$(guard_id "$p")"; c="${w##*$'\t'}"; [[ -z "$w" || "$c" == *dmhost || "$c" == */Smash*.app/Contents/MacOS/* || "$c" == *"/$SMASH_TITLE.app/Contents/MacOS/"* ]] && break; sleep 0.1; done   # (a run of run_dev.sh is env, nohup and sandbox-exec first, under the same pid)
     [ -n "$w" ] || { GUARD_NEW=("${(@)GUARD_NEW:#$n}"); echo "the game of $d is gone already"; bad=1; continue; }
     s="$(guard_start "$w")"
-    if ! guard_player "$w" && [ -n "$s" ] && (( s >= t - 1 )) && [[ "$c" == *dmhost || "$c" == */Smash*.app/Contents/MacOS/* ]] && guard_owns "$p" "$d"; then GUARD_OWN+=("$w"); GUARD_NEW=("${(@)GUARD_NEW:#$n}")
+    if ! guard_player "$w" && [ -n "$s" ] && (( s >= t - 1 )) && [[ "$c" == *dmhost || "$c" == */Smash*.app/Contents/MacOS/* || "$c" == *"/$SMASH_TITLE.app/Contents/MacOS/"* ]] && guard_owns "$p" "$d"; then GUARD_OWN+=("$w"); GUARD_NEW=("${(@)GUARD_NEW:#$n}")
     else echo "NOT THIS SCRIPT'S GAME, left alone: pid ${w//$'\t'/, } ($d/pid)"; bad=1; fi
   done; return $bad
 }

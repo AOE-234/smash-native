@@ -142,7 +142,10 @@ def pieces(app) -> dict[str, tuple[bytes, bytes, bytes]]:
 
 def main() -> int:
     given = [Path(x) for x in sys.argv[1:]]
-    program, tables, originals = given + [Path("app/Smash.app/Contents/MacOS/Smash"), Path("build/engine/patched4k"), Path("build/step1")][len(given) :]
+    bundle = Path("app/Super Smash Bros. Ultimate.app")
+    if not given and not bundle.exists():
+        bundle = Path("app/Smash.app")
+    program, tables, originals = given + [bundle / "Contents/MacOS/Smash", Path("build/engine/patched4k"), Path("build/step1")][len(given) :]
     try:
         found = pieces(check_code.program(program))
         bad, looked, differ = [], 0, 0

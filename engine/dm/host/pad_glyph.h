@@ -21,7 +21,8 @@ static inline const char *pad_middle(pad_kind k, int b) {   // those two on them
     if (b != PG_PLUS && b != PG_MINUS) return NULL;
     return k == PAD_X360 ? (b == PG_PLUS ? "=Start" : "=Back") : k == PAD_PS4 ? (b == PG_PLUS ? "=Options" : "=Share") : k == PAD_PS3 ? (b == PG_PLUS ? "=Start" : "=Select") : NULL;
 }
-static inline int pad_kind_by_letters(pad_kind k, int letters) { k = pad_kind_make(k); return letters && (k == PAD_XBOX || k == PAD_PLAYSTATION || k == PAD_GENERIC || k == PAD_OTHER); }   // dm_pad_letters() has a say in these
+// The dedicated DualShock 3 reader always uses positions (pad_ds3.h).
+static inline int pad_kind_by_letters(pad_kind k, int letters) { if(k==PAD_PS3)return 0; k = pad_kind_make(k); return letters && (k == PAD_XBOX || k == PAD_PLAYSTATION || k == PAD_GENERIC || k == PAD_OTHER); }   // dm_pad_letters() has a say in these
 // The button at the place Smash reads as b, as printed: a symbol of macOS's, or a word to be drawn as a key when it starts with '='. "": this controller has no such button
 static inline const char *pad_glyph(pad_kind k, int letters, int b) {
     static const char *const nintendo[PG_N] = {"a.circle", "b.circle", "x.circle", "y.circle", "l.button.roundedbottom.horizontal", "r.button.roundedbottom.horizontal", "plus.circle", "minus.circle",
@@ -30,13 +31,13 @@ static inline const char *pad_glyph(pad_kind k, int letters, int b) {
         "l.joystick.press.down", "r.joystick.press.down", "lt.button.roundedtop.horizontal", "rt.button.roundedtop.horizontal"};
     static const char *const sony[PG_N] = {"circle.circle", "xmark.circle", "triangle.circle", "square.circle", "l1.button.roundedbottom.horizontal", "r1.button.roundedbottom.horizontal", "=Options", "=Create",
         "l.joystick.press.down", "r.joystick.press.down", "l2.button.roundedtop.horizontal", "r2.button.roundedtop.horizontal"};
-    static const char *const place[PG_N] = {"circle.grid.cross.right.filled", "circle.grid.cross.down.filled", "circle.grid.cross.up.filled", "circle.grid.cross.left.filled", "=L", "=R", "=Start", "=Select",
+    static const char *const place[PG_N] = {"circle.grid.cross.right.filled", "circle.grid.cross.down.filled", "circle.grid.cross.up.filled", "circle.grid.cross.left.filled", "=SL", "=SR", "=Start", "=Select",
         "l.joystick.press.down", "r.joystick.press.down", "=ZL", "=ZR"};
     static const char *const keys[PG_N] = {"=Return", "=Esc", "delete.left", "space", "arrow.left", "arrow.right", "=Return", "=Esc", "shift", "", "", ""};   // in a box; pad_play_glyph has the keys of the game itself
     if (b < 0 || b >= PG_N) return "";
     if (pad_middle(k, b)) return pad_middle(k, b);
-    k = pad_kind_make(k);
     if (pad_kind_by_letters(k, letters) && b <= PG_Y) b ^= 1;   // A and B, X and Y trade places
+    k = pad_kind_make(k);
     if (pad_kind_sideways(k)) {
         int left = k == PAD_JOYCON_L || k == PAD_JOYCON2_L;
         return b == PG_L ? "=SL" : b == PG_R ? "=SR" : b == PG_LS ? "=Stick" : b == PG_PLUS ? (left ? "" : "plus.circle") : b == PG_MINUS ? (left ? "minus.circle" : "") : b <= PG_Y ? place[b] : "";
@@ -53,17 +54,15 @@ static inline const char *pad_spoken(pad_kind k, int letters, int b) {
     static const char *const nintendo[PG_N] = {"A", "B", "X", "Y", "L", "R", "Plus", "Minus", "the left stick", "the right stick", "ZL", "ZR"};
     static const char *const xbox[PG_N] = {"B", "A", "Y", "X", "LB", "RB", "Menu", "View", "the left stick", "the right stick", "LT", "RT"};
     static const char *const sony[PG_N] = {"Circle", "Cross", "Triangle", "Square", "L1", "R1", "Options", "Create", "the left stick", "the right stick", "L2", "R2"};
-    static const char *const place[PG_N] = {"the right button", "the bottom button", "the top button", "the left button", "L", "R", "Start", "Select", "the left stick", "the right stick", "ZL", "ZR"};
+    static const char *const place[PG_N] = {"the right button", "the bottom button", "the top button", "the left button", "SL", "SR", "Start", "Select", "the left stick", "the right stick", "ZL", "ZR"};
     static const char *const keys[PG_N] = {"Return", "Escape", "Delete", "Space", "the left arrow key", "the right arrow key", "Return", "Escape", "Shift", "", "", ""};
     if (b < 0 || b >= PG_N) return "";
     if (pad_middle(k, b)) return pad_middle(k, b) + 1;
-    k = pad_kind_make(k);
     if (pad_kind_by_letters(k, letters) && b <= PG_Y) b ^= 1;
+    k = pad_kind_make(k);
     if (pad_kind_sideways(k)) return b == PG_L ? "SL" : b == PG_R ? "SR" : b == PG_PLUS || b == PG_MINUS ? (k == PAD_JOYCON_L || k == PAD_JOYCON2_L ? "Minus" : "Plus") : b == PG_LS ? "the stick" : b <= PG_Y ? place[b] : "";
     return k == PAD_XBOX || k == PAD_GENERIC ? xbox[b] : k == PAD_PLAYSTATION ? sony[b] : k == PAD_OTHER ? place[b] : k == PAD_KEYBOARD ? keys[b] : nintendo[b];
 }
-// Whether the printed X sits where Smash reads Y (and the printed Y, or the triangle, where it reads X): the on-screen keyboard's X deletes and its Y types a space, by what is printed (swkbd_osk.h osk_labels)
-static inline int pad_swaps_xy(pad_kind k, int letters) { k = pad_kind_make(k); return (k == PAD_XBOX || k == PAD_GENERIC || k == PAD_PLAYSTATION) && !letters; }
 static inline const char *pad_kind_name(pad_kind k) {
     static const char *const name[PAD_KINDS] = {"Switch Pro Controller", "Joy-Con", "Left Joy-Con", "Right Joy-Con", "Switch 2 Pro Controller", "Joy-Con 2", "Left Joy-Con 2", "Right Joy-Con 2", "Xbox controller", "PlayStation controller", "Xbox controller", "PlayStation controller", "PlayStation controller", "Controller", "Controller", "Keyboard"};
     return k >= 0 && k < PAD_KINDS ? name[k] : "Controller";

@@ -2,7 +2,7 @@
 # tools/compare_eight.sh <old app> <new app> [stage] [name]: the same eight-player fight at 4K on two builds, one after the other, and their timings side by side (yoshi_story; some 4 minutes, and one more for each start whose picks went wrong). For each: refreshes
 # missed (tools/every_refresh.py), double steps and graphics time. Eight people with eight set fighters, no computer players (theirs are random), the same dice and presses, the screen kept awake, and no picture
 # from GO to the end. tools/compare_eight.py proves all that from the two logs first: when anything differs it says NOT COMPARABLE and no timing is shown. Everything stays in build/runs/<name>-old and -new.
-# Run it alone:   "<prev Pan Fix>/tools/build-lock.zsh" --exclusive --wait 3600 -- ./tools/compare_eight.sh app/Smash.app build/app-final/Smash.app
+# Run it alone:   ~/bin/build-lock.zsh --exclusive --wait 3600 -- ./tools/compare_eight.sh app/Smash.app build/app-final/Smash.app
 # Exit code: 0 comparable and both passed; 1 one missed a refresh or stepped twice, or a game ended by itself (then nothing is compared); 3 NOT COMPARABLE; 2 not run (a wrong call, another game, the lock, the app did not start), or its game could not be ended: then its folder is kept and named
 P="${0:A:h:h}"; cd "$P" || exit 2; T="$P/tools"; PY="$P/.venv/bin/python"
 [ $# -ge 2 ] && [ $# -le 4 ] || { echo "tools/compare_eight.sh <old app> <new app> [stage] [name]"; exit 2; }

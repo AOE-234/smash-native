@@ -1,8 +1,9 @@
 // Controller guide and offscreen proof sheets share the same layer tree.
 // Coordinates are 1920 x 1080, measured down from the top. The host owns time,
-// device identity, assignment, press suppression, and the name keyboard.
+// device identity, assignment and press suppression.
 #pragma once
 #import "ctrl_art_mac.h"
+#import <IOSurface/IOSurface.h>
 
 typedef struct {
     pad_kind kind;
@@ -11,12 +12,9 @@ typedef struct {
     double lx, ly, rx, ry;        // normalized, down positive
     double lt, rt;                // normalized, or 0/1 on digital pads
     double response, age;         // response envelope and seconds since joining, negative while waiting
-    BOOL editing, lost, waiting, test, connecting;
-    double connectHold;            // signed fraction, left negative and right positive
-    double hold, reassign;        // [0,1] for Done or Change player order
-    int row;
+    BOOL lost, connecting;
+    double hold;
     double hit[4];                // face key release envelopes in physical order
-    __unsafe_unretained NSString *name;
 } CSPlayer;
 
 static inline CGFloat csMix(CGFloat a, CGFloat b, CGFloat t) { return a+(b-a)*t; }
@@ -75,18 +73,54 @@ static void csType(NSString *s,CGFloat x,CGFloat y,CGFloat size,CGFloat width,CG
 static void csWord(NSString *s,CGFloat x,CGFloat y,CGFloat size,CGFloat limit,CGFloat align,NSColor *ink) {
     csType(s,x,y,size,limit,align,ink,NO,0,0);
 }
-static id csRaster(NSSize size,CGFloat scale,void (^paint)(void)) {
+// Give the compositor the worker's actual pixels. Committing CGImages would
+// otherwise materialize every new sprite on the main thread. Static exports
+// use CGImages because renderInContext: is a software renderer.
+static id csRaster(NSSize size,CGFloat scale,BOOL shared,void (^paint)(void)) {
+#ifdef CS_RASTER_DONE
+    double started=CACurrentMediaTime();
+#endif
     int w=ceil(size.width*scale), h=ceil(size.height*scale);
     CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef c=CGBitmapContextCreate(NULL,w,h,8,0,space,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
-    CGColorSpaceRelease(space); if (!c) return nil;
+    CGBitmapInfo format=kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little;
+    CGContextRef c=NULL;
+    IOSurfaceRef surface=NULL;
+    if(shared) {
+        NSDictionary *properties=@{(__bridge NSString *)kIOSurfaceWidth:@(w),
+            (__bridge NSString *)kIOSurfaceHeight:@(h), (__bridge NSString *)kIOSurfaceBytesPerElement:@4,
+            (__bridge NSString *)kIOSurfacePixelFormat:@((uint32_t)'BGRA')};
+        surface=IOSurfaceCreate((__bridge CFDictionaryRef)properties);
+        if(surface) {
+            if(IOSurfaceLock(surface,0,NULL)==kIOReturnSuccess) {
+                c=CGBitmapContextCreate(IOSurfaceGetBaseAddress(surface),w,h,8,IOSurfaceGetBytesPerRow(surface),space,format);
+                if(!c)IOSurfaceUnlock(surface,0,NULL);
+            }
+            if(!c) { CFRelease(surface); surface=NULL; }
+        }
+    }
+    if(surface) {
+        CFPropertyListRef color=CGColorSpaceCopyPropertyList(space);
+        if(color) { IOSurfaceSetValue(surface,kIOSurfaceColorSpace,color); CFRelease(color); }
+        CGContextClearRect(c,CGRectMake(0,0,w,h));
+    } else c=CGBitmapContextCreate(NULL,w,h,8,0,space,format);
+    CGColorSpaceRelease(space); if(!c)return nil;
     CGContextTranslateCTM(c,0,h); CGContextScaleCTM(c,w/size.width,-h/size.height);
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
     paint();
     [NSGraphicsContext restoreGraphicsState];
-    CGImageRef image=CGBitmapContextCreateImage(c); CGContextRelease(c);
-    return CFBridgingRelease(image);
+    id image;
+    if(surface) {
+        CGContextFlush(c); CGContextRelease(c);
+        IOSurfaceUnlock(surface,0,NULL);
+        image=CFBridgingRelease(surface);
+    } else {
+        image=CFBridgingRelease(CGBitmapContextCreateImage(c)); CGContextRelease(c);
+    }
+#ifdef CS_RASTER_DONE
+    CS_RASTER_DONE(started);
+#endif
+    return image;
 }
 
 static const unsigned csPalette[8][4]={
@@ -143,44 +177,141 @@ static void csField(int seat,BOOL bright,int rows,int columns,int edges) {
     csRestore();
 }
 
-// Build once for each distinct state, move or fade the layers on input.
-// A paused scene needs no display link. For the offline driver render the
-// model tree directly, with the same explicit times used for the live host.
+// Paint into private bitmap contexts off the input thread. Only the main
+// thread owns the plan, cache and layers. The latest plan supersedes older
+// ones, and a whole page stays on screen until its replacement is ready.
+@interface CSBitmap : NSObject
+@property(nonatomic,strong) id image;
+@property(nonatomic) BOOL ready;
+@end
+@implementation CSBitmap @end
+@interface CSPlacement : NSObject
+@property(nonatomic,strong) CSBitmap *bitmap;
+@property(nonatomic) CGRect frame;
+@property(nonatomic) float opacity;
+@end
+@implementation CSPlacement @end
 @interface CSStage : NSObject
 @property(nonatomic,readonly) CALayer *root;
 @property(nonatomic,readonly) CGFloat density;
 @property(nonatomic) pair_display radio;
+@property(nonatomic) BOOL synchronous; // stills and movie export only
+@property(nonatomic,readonly) BOOL pending;
 - (instancetype)initWithScale:(CGFloat)scale;
 - (void)show:(const CSPlayer *)players count:(int)n page:(int)page time:(double)now
      arrival:(double)arrival start:(double)start;
 @end
+typedef struct {
+    CSPlayer players[8];
+    int count, page;
+    double time, arrival;
+    pair_display radio;
+} CSScene;
 @implementation CSStage {
-    NSCache<NSString *,id> *_sprites;
+    NSCache<NSString *,CSBitmap *> *_sprites;
+    NSMapTable<NSString *,CSBitmap *> *_live;
+    NSOperationQueue *_jobs;
     NSMutableArray<CALayer *> *_layers;
-    NSUInteger _cursor;
-    BOOL _dim, _small;
+    NSMutableArray<CSPlacement *> *_plan;
+    NSArray<CSPlacement *> *_pages[3], *_visible;
+    CSScene _next, _shown;
+    BOOL _replaying, _missing;
+    CAShapeLayer *_sweep[2];
+    double _start;
 }
 - (instancetype)initWithScale:(CGFloat)scale {
     if((self=[super init])) {
         _density=scale; _root=[CALayer layer]; _root.frame=CGRectMake(0,0,1920,1080);
         _root.masksToBounds=YES; _root.backgroundColor=csInk().CGColor;
-        art_load(); _sprites=[NSCache new]; _sprites.totalCostLimit=192*1024*1024; _sprites.countLimit=240; _layers=[NSMutableArray array];
+        _sprites=[NSCache new]; _sprites.totalCostLimit=96*1024*1024; _sprites.countLimit=160;
+        _live=[NSMapTable strongToWeakObjectsMapTable]; _layers=[NSMutableArray array];
+        _jobs=[NSOperationQueue new]; _jobs.maxConcurrentOperationCount=3;
+        _jobs.qualityOfService=NSQualityOfServiceUserInitiated;
     }
     return self;
 }
-- (CALayer *)put:(NSString *)key frame:(NSRect)r opacity:(double)opacity
-            size:(NSSize)size paint:(void (^)(void))draw {
-    if(opacity<=0 || NSIsEmptyRect(r)) return nil;
-    id sprite=[_sprites objectForKey:key];
-    if(!sprite) { sprite=csRaster(size,_density,draw); if(!sprite) return nil; [_sprites setObject:sprite forKey:key cost:ceil(size.width*_density)*ceil(size.height*_density)*4]; }
-    if(_cursor==_layers.count) {
-        CALayer *newLayer=[CALayer layer]; [_root addSublayer:newLayer]; [_layers addObject:newLayer];
+- (void)dealloc {
+    [_jobs cancelAllOperations];
+    // Dropping the tree alone leaves its last surfaces in Core Animation.
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for(CALayer *layer in _layers)layer.contents=nil;
+    [CATransaction commit];
+}
+- (BOOL)pending { return _plan!=nil; }
+- (void)present {
+    if(!_plan)return;
+    for(CSPlacement *p in _plan)if(p.opacity>0 && !p.bitmap.ready)return;
+    _shown=_next; _visible=_plan;
+    [self applyPlan:_plan];
+    _plan=nil;
+}
+- (void)applyPlan:(NSArray<CSPlacement *> *)plan {
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    NSUInteger cursor=0;
+    for(CSPlacement *p in plan) {
+        if(!p.opacity)continue;
+        if(cursor==_layers.count) {
+            CALayer *layer=[CALayer layer]; [_root addSublayer:layer]; [_layers addObject:layer];
+        }
+        CALayer *l=_layers[cursor++]; l.hidden=NO;
+        if(l.contents!=p.bitmap.image)l.contents=p.bitmap.image;
+        l.opacity=p.opacity; l.frame=p.frame;
     }
-    CALayer *l=_layers[_cursor++]; l.hidden=NO;
-    if(l.contents!=sprite) l.contents=sprite;
-    l.opacity=csUnit(opacity);
-    l.frame=CGRectMake(r.origin.x,1080-NSMaxY(r),r.size.width,r.size.height);
-    return l;
+    while(cursor<_layers.count) { CALayer *l=_layers[cursor++]; l.hidden=YES; l.contents=nil; }
+    // Two solid quadrilaterals. Moving their paths costs no 46 MB bitmap.
+    for(int i=0;i<2;i++) {
+        if(_start<0) { _sweep[i].hidden=YES; continue; }
+        if(!_sweep[i]) {
+            CAShapeLayer *l=[CAShapeLayer layer]; l.contentsScale=_density; l.zPosition=i+1;
+            CGFloat w=2680-120*i;
+            CGPoint points[]={{0,1080},{w,1080},{w-620,0},{0,0}};
+            CGMutablePathRef path=CGPathCreateMutable();
+            CGPathAddLines(path,NULL,points,4); CGPathCloseSubpath(path);
+            l.path=path; CGPathRelease(path); l.fillColor=(i?csInk():csGold()).CGColor;
+            [_root addSublayer:l]; _sweep[i]=l;
+        }
+        double t=csUnit((_start-.12)/.45); t=t*t*(3-2*t);
+        _sweep[i].hidden=NO; _sweep[i].frame=CGRectMake(-2680+t*2680,0,2680,1080);
+    }
+    [CATransaction commit];
+}
+- (void)put:(NSString *)key frame:(NSRect)r opacity:(double)opacity
+            size:(NSSize)size paint:(void (^)(void))draw {
+    // Keep both field states in the lineup, including the bright version
+    // between presses. Invisible layers never delay or enter the visible tree.
+    if(NSIsEmptyRect(r) || (opacity<=0 && ![key hasPrefix:@"field-"]))return;
+    CSBitmap *bitmap=[_live objectForKey:key];
+    if(_replaying && !bitmap.ready) {
+        if(opacity>0)_missing=YES;
+        return;
+    }
+    if(!bitmap) {
+        bitmap=[CSBitmap new]; [_live setObject:bitmap forKey:key];
+        CGFloat scale=_density;
+        NSUInteger cost=ceil(size.width*scale)*ceil(size.height*scale)*4;
+        if(_synchronous) {
+            bitmap.image=csRaster(size,scale,NO,draw); bitmap.ready=YES;
+            [_sprites setObject:bitmap forKey:key cost:cost];
+        } else {
+            __weak CSStage *stage=self;
+            __weak CSBitmap *request=bitmap;
+            [_jobs addOperationWithBlock:^{ @autoreleasepool {
+                // A fast page turn or trigger change can retire a request before it starts.
+                if(!request)return;
+                id image=csRaster(size,scale,YES,draw);
+                dispatch_async(dispatch_get_main_queue(),^{
+                    CSStage *s=stage; CSBitmap *b=request;
+                    if(!s || !b)return;
+                    b.image=image; b.ready=YES;
+                    [s->_sprites setObject:b forKey:key cost:cost];
+                    [s present];
+                });
+            }}];
+        }
+    }
+    CSPlacement *p=[CSPlacement new]; p.bitmap=bitmap; p.opacity=csUnit(opacity);
+    p.frame=CGRectMake(r.origin.x,1080-NSMaxY(r),r.size.width,r.size.height);
+    [_plan addObject:p];
 }
 - (void)field:(CSPlayer)p x:(double)x y:(double)y w:(double)w h:(double)h
          cols:(int)cols rows:(int)rows opacity:(double)alpha {
@@ -199,25 +330,6 @@ static void csField(int seat,BOOL bright,int rows,int columns,int edges) {
         [self put:key frame:NSMakeRect(x-pad,y,w+2*pad,h) opacity:alpha*amount size:NSMakeSize(sw,sh)
             paint:^{csField(p.seat,i,rows,cols,edges);}];
     }
-}
-- (void)number:(CSPlayer)p x:(double)x y:(double)y scale:(double)s opacity:(double)alpha {
-    NSString *text=[NSString stringWithFormat:@"P%d",p.seat];
-    NSString *key=[@"number-" stringByAppendingString:text];
-    [self put:key frame:NSMakeRect(x-159*s,y-103*s,318*s,206*s) opacity:alpha size:NSMakeSize(318,206) paint:^{
-        csType(text,157,110,182,259,.5,csInk(),YES,.20,12);
-        csType(text,157,98,182,259,.5,NSColor.whiteColor,YES,.20,10);
-    }];
-}
-- (void)name:(NSString *)name x:(double)x y:(double)y width:(double)w scale:(double)s opacity:(double)alpha {
-    if(!name.length) return;
-    NSString *key=[@"name-" stringByAppendingString:name];
-    CGFloat size=MIN(w,MAX(MIN(150,260*s),([name sizeWithAttributes:@{NSFontAttributeName:[NSFont boldSystemFontOfSize:64]}].width+94)*s));
-    CGFloat a=size/s;
-    [self put:[NSString stringWithFormat:@"%@-%.0f",key,a] frame:NSMakeRect(x-size/2,y-55*s,size,110*s)
-        opacity:alpha size:NSMakeSize(a,110) paint:^{
-        csQuad(csInk(),24,17,a,4,a-23,94,0,106);
-        csType(name,a*.5,54,63,a-55,.5,NSColor.whiteColor,NO,.11,0);
-    }];
 }
 // Pad overlays share the guide's pixel measurements. Body, sticks, shoulder
 // caps and every button are independent. Keep space for both shadows.
@@ -464,33 +576,9 @@ static void csLip(int n,int seat,double pull,BOOL bumper) {
             }];
         }
     }
-    BOOL minus=p.kind==PAD_JOYCON_L||p.kind==PAD_JOYCON2_L;
-    BOOL pressing=(p.keys&(minus?DM_BTN_MINUS:DM_BTN_PLUS))!=0;
-    if(!p.test && !p.lost && p.age>=0 && !pressing) {
-        NSPoint c=art_at(art,AT_PAUSE);
-        NSString *symbol=csStart(p.kind);
-        double radius=MAX(_small?14:16,art_r(art,AT_PAUSE)*1.18);
-        if(_small)radius=n==ART_J1_PAIR||n==ART_J2_PAIR?12:MAX(14,radius*1.22);
-        // The waiting cap replaces the photographed key, even during arrival.
-        // Sony prints the legend above its key. Cover both, and the Pro rims.
-        BOOL dim=_dim;
-        if(dim && n==ART_SONY) { c.y-=8*k; radius=MAX(radius,35*k); }
-        if(dim && (n==ART_PRO || n==ART_PRO2)) radius=MAX(radius,(n==ART_PRO?31:24)*k);
-        NSString *key=[(dim?@"start-wait-":@"start-") stringByAppendingString:symbol];
-        [self put:key frame:NSMakeRect(c.x-2*radius,c.y-2*radius,4*radius,4*radius)
-            opacity:dim && alpha>0?1:alpha size:NSMakeSize(108,108) paint:^{
-            NSPoint o={54,54};
-            NSColor *ink=dim?csRGB(0x090a12):csInk();
-            if(!dim)csGlow(54,54,53,csGold(),.72);
-            csDot(o,29,ink);csDot(o,26,dim?csRGB(0x78641c):csGold());
-            if(dim && minus)csRect(NSMakeRect(42,51,24,6),ink);
-            else if(symbol.length==1)csSymbol(symbol,o,24,ink);
-            else csWord(symbol,54,54,16,44,.5,ink);
-        }];
-    }
     for(int i=0;i<2;i++) if(p.keys&(i?DM_BTN_PLUS:DM_BTN_MINUS)){
         NSPoint c=art_at(art,AT_PAUSE); if(!i&&!pad_kind_sideways(p.kind)) c.x=2*NSMidX(art.r)-c.x;
-        [self marker:p.seat at:c radius:art_r(art,AT_PAUSE)*1.45 label:i?(n==ART_XBOX||n==ART_SONY?@"≡":@"+"):(n==ART_XBOX?@"▣":@"−") opacity:alpha];
+        [self marker:p.seat at:c radius:art_r(art,AT_PAUSE)*1.45 label:i?csStart(p.kind):(n==ART_XBOX?@"▣":@"−") opacity:alpha];
     }
 }
 - (void)marker:(int)seat at:(NSPoint)at radius:(double)r label:(NSString *)text opacity:(double)alpha {
@@ -540,71 +628,47 @@ static void csHoldRing(NSPoint c,double radius,double fraction,NSColor *color) {
     p.lineCapStyle=NSLineCapStyleRound;
     art_edge(p,color,6);
 }
-static void csPosition(NSPoint c, int pos, double r) {
+static void csDiamond(NSPoint c,int pos,double r,NSColor *ink) {
     for(int i=0;i<4;i++){
         double a=i*M_PI_2;
         NSPoint pt={c.x+cos(a)*r,c.y+sin(a)*r};
-        if(i==pos)csDot(pt,r*.59,NSColor.whiteColor);
-        else art_edge(art_disc(pt,r*.42),NSColor.whiteColor,3);
+        if(i==pos)csDot(pt,r*.59,ink);
+        else art_edge(art_disc(pt,r*.42),ink,r*.145);
     }
 }
-static void csMiniPad(void) {
-    csSave(); CGContextTranslateCTM(csContext(),1200,117);
-    NSBezierPath *p=[NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(22,4)]; [p lineToPoint:NSMakePoint(105,4)];
-    [p curveToPoint:NSMakePoint(129,65) controlPoint1:NSMakePoint(121,4) controlPoint2:NSMakePoint(129,46)];
-    [p curveToPoint:NSMakePoint(102,72) controlPoint1:NSMakePoint(129,85) controlPoint2:NSMakePoint(113,85)];
-    [p lineToPoint:NSMakePoint(88,55)];[p lineToPoint:NSMakePoint(41,55)];[p lineToPoint:NSMakePoint(26,72)];
-    [p curveToPoint:NSMakePoint(0,65) controlPoint1:NSMakePoint(13,85) controlPoint2:NSMakePoint(-1,85)];
-    [p curveToPoint:NSMakePoint(22,4) controlPoint1:NSMakePoint(1,46) controlPoint2:NSMakePoint(6,4)];
-    [csInk() setFill];[p fill];
-    csDot(NSMakePoint(74,25),10,csGold());
-    csRect(NSMakeRect(21,27,22,6),box_white(.78));csRect(NSMakeRect(29,19,6,22),box_white(.78));
-    for(int j=0;j<4;j++)csDot(NSMakePoint(104+10*cos(j*M_PI_2),29+10*sin(j*M_PI_2)),3.7,box_white(.82));
-    csRestore();
+static void csPosition(NSPoint c,int pos,double r) { csDiamond(c,pos,r,NSColor.whiteColor); }
+static BOOL csPlayVisible(cg_legend v) { return v.live && !v.conflict; }
+static void csPlay(cg_legend v,NSPoint center,double diameter) {
+    if(!csPlayVisible(v))return;
+    if(v.mixed)csDiamond(center,v.bottom,diameter*.34,csInk());
+    else {
+        int model=art_of(v.kind);
+        csKey(csFace(model<0?ART_XBOX:model,v.bottom),center.x-diameter*.5,center.y,diameter,csInk(),NSColor.whiteColor);
+    }
 }
 - (void)footer:(const CSPlayer *)players count:(int)count alpha:(double)alpha start:(double)start {
-    NSMutableOrderedSet *tops=[NSMutableOrderedSet orderedSet],*starts=[NSMutableOrderedSet orderedSet],*families=[NSMutableOrderedSet orderedSet];
-    NSMutableArray *blockers=[NSMutableArray array];
-    double reassign=0; NSString *top=nil;
-    for(int i=0;i<count;i++) {
-        CSPlayer p=players[i]; if(p.lost||p.age<0)continue;
-        pad_kind k=p.kind;
-        NSString *glyph=pad_kind_sideways(k)||k==PAD_OTHER?@"position":csFace(art_of(k)==-1?ART_XBOX:art_of(k),2);
-        [tops addObject:glyph]; if(p.reassign>reassign)top=glyph;
-        [starts addObject:csStart(k)];[families addObject:@(k)];
-        if(p.editing||p.waiting||p.age<1)[blockers addObject:[NSString stringWithFormat:@"P%d",p.seat]];
-        reassign=MAX(reassign,p.reassign);
-    }
-    BOOL many=families.count>2;
+    cg_legend legend={0};
+    for(int i=0;i<count;i++)if(!players[i].lost && players[i].age>=0)
+        cg_add_pad(&legend,players[i].kind,dm_pad_letters());
+    pad_kind kind=legend.conflict?self.radio.hand:legend.kind;
+    BOOL mixed=!legend.live || (legend.mixed && !legend.conflict) || pad_kind_sideways(kind) || kind==PAD_OTHER;
+    BOOL letters=pad_kind_by_letters(kind,dm_pad_letters());
     double yy=796+255*(1-alpha);
     [self put:@"foot" frame:NSMakeRect(0,yy,1920,300) opacity:alpha size:NSMakeSize(1920,300) paint:^{csFooterBase();}];
     double hit=start<0?0:csEase(start/.11);
-    [self put:@"yellow" frame:NSMakeRect(864-65*hit,yy,1150+65*hit,300) opacity:alpha*(_dim?.45:1)
+    [self put:@"yellow" frame:NSMakeRect(864-65*hit,yy,1150+65*hit,300) opacity:alpha
         size:NSMakeSize(1150,300) paint:^{csYellow();}];
-    NSString *key=[NSString stringWithFormat:@"legend-%@/%@-%d-%@-%d-%d-%@",tops,starts,many,blockers,_dim,(int)(reassign*60),top];
+    NSString *key=[NSString stringWithFormat:@"legend-%d-%d-%d-%d-%d",kind,mixed,letters,legend.live,legend.conflict];
     [self put:key frame:NSMakeRect(0,yy,1920,300) opacity:alpha size:NSMakeSize(1920,300) paint:^{
-        double x=118;
-        if(reassign>0){
-            if([top isEqual:@"position"])csPosition(NSMakePoint(x+29.5,158),3,19);
-            else csKey(top,x,158,59,NSColor.whiteColor,csInk());
-            csHoldRing(NSMakePoint(x+29.5,158),42,reassign,csGold());
-            csWord(@"Change player order",x+99,158,51,631,0,NSColor.whiteColor);
-        } else {
-            if(many){csPosition(NSMakePoint(152,158),3,23);x=207;}
-            else for(NSString *s in tops) {
-                if([s isEqual:@"position"]){csPosition(NSMakePoint(x+30,158),3,20);x+=79;}
-                else x=csKey(s,x,158,62,NSColor.whiteColor,csInk());
-            }
-            csWord(@"My player",x+16,158,54,400,0,NSColor.whiteColor);
+        for(int j=0;j<2;j++) {
+            double x=j?527:133;
+            int face=(2+j)^letters;
+            if(mixed)csPosition(NSMakePoint(x,153),face==2?3:2,21);
+            else csKey(csFace(art_of(kind)<0?ART_XBOX:art_of(kind),face),x-31,153,62,NSColor.whiteColor,csInk());
+            csWord(j?@"Connect":@"Controls",x+58,153,51,272,0,NSColor.whiteColor);
         }
-        if(blockers.count)csType([blockers componentsJoinedByString:@"  "],1330,157,62,276,1,NSColor.whiteColor,YES,.17,4);
-        else if(many)csMiniPad();
-        else {
-            double width=0; for(NSString *s in starts)width+=s.length>1?161:79;
-            x=1345-width;
-            for(NSString *s in starts)x=csKey(s,x,154,64,csInk(),NSColor.whiteColor);
-        }
+        csRect(NSMakeRect(441,123,2,61),box_white(.24));
+        csPlay(legend,NSMakePoint(1298,154),66);
         csType(@"PLAY",1369,154,119,286,0,csInk(),YES,.205,0);
     }];
 }
@@ -625,34 +689,23 @@ static void csMiniPad(void) {
 }
 // Measure the visible slots against the safe area. The diagonal passes
 // through each boundary at the height of the shoulders.
-typedef struct { double left,w,y,h,x,cy,sw,sh,bx,by,bs,nx,ny,nw,ns; } CSLayout;
-static CSLayout csLayout(int n,int i,BOOL name) {
-    if(n==1)return (CSLayout){0,1920,0,885,1330,451,798,535,name?362:486,400,1.70,737,411,287,1.04};
-    double mid=480+960*i;
-    if(n==2)return (CSLayout){960*i,960,0,885,mid,537,712,478,mid-(name?155:0),149,.94,mid+144,157,324,1};
-    if(n==3){
-        mid=320+640*i;
-        return (CSLayout){640*i,640,0,885,mid+(1-i)*30-10,462,454,306,mid+26,166,.93,mid-23,715,396,.83};
-    }
-    int col=i%4; mid=312+432*col;
-    double top=i<4?0:433;
-    if(n==4)return (CSLayout){mid-216,432,0,885,mid-10,name?476:501,367,257,mid+24,name?188:217,1.17,mid-32,718,331,.81};
-    return (CSLayout){mid-216,432,top,427,mid-13,top+(i>=4?262:271),296,202,
-        mid+(name?-69:18),top+96,.46,mid+87,top+95,176,.57};
+typedef struct { double left,w,y,h,x,cy,sw,sh; } CSLayout;
+static CSLayout csLayout(int n,int i) {
+    if(n==1)return (CSLayout){0,1920,0,885,960,445,1050,678};
+    if(n==2)return (CSLayout){960*i,960,0,885,480+960*i,439,793,565};
+    if(n==3)return (CSLayout){640*i,640,0,885,320+640*i+(1-i)*25,431,512,452};
+    int col=i%4; double mid=312+432*col,top=i<4?0:433;
+    if(n==4)return (CSLayout){mid-216,432,0,885,mid,432,380,434};
+    return (CSLayout){mid-216,432,top,427,mid,top+(i>=4?191:227),344,268};
 }
 static CSLayout csMove(CSLayout a, CSLayout b, double t) {
 #define BETWEEN(k) csMix(a.k,b.k,t)
-    return (CSLayout){BETWEEN(left),BETWEEN(w),BETWEEN(y),BETWEEN(h),BETWEEN(x),BETWEEN(cy),BETWEEN(sw),BETWEEN(sh),
-                      BETWEEN(bx),BETWEEN(by),BETWEEN(bs),BETWEEN(nx),BETWEEN(ny),BETWEEN(nw),BETWEEN(ns)};
+    return (CSLayout){BETWEEN(left),BETWEEN(w),BETWEEN(y),BETWEEN(h),BETWEEN(x),BETWEEN(cy),BETWEEN(sw),BETWEEN(sh)};
 #undef BETWEEN
 }
-- (void)lineup:(const CSPlayer *)players count:(int)n page:(int)page arrival:(double)arrival start:(double)start {
-    _small=n>4; _dim=NO;
+- (void)lineup:(const CSPlayer *)players count:(int)n arrival:(double)arrival start:(double)start {
     BOOL loss=NO;
-    for(int i=0;i<n;i++){
-        CSPlayer p=players[i];loss|=p.lost;
-        _dim|=p.editing||p.waiting||(p.age>=0&&p.age<1);
-    }
+    for(int i=0;i<n;i++)loss|=players[i].lost;
     if(loss) [self put:@"paused" frame:NSMakeRect(0,0,1920,1080) opacity:.25 size:NSMakeSize(1920,1080) paint:^{
         csGradient(NSMakeRect(0,0,1920,1080),csRGB(0x4f7287),csRGB(0x223e4f),90);
         csQuad(csRGB(0x8d9688),0,680,1920,660,1920,875,0,875);
@@ -660,7 +713,7 @@ static CSLayout csMove(CSLayout a, CSLayout b, double t) {
     if(n>=5&&n<8) {
         // Quiet, vacant lanes preserve the geometry for the next arrival.
         for(int i=n;i<8;i++){
-            CSLayout s=csLayout(n,i,NO);
+            CSLayout s=csLayout(n,i);
             CSPlayer vacant={.seat=i+1};
             [self field:vacant x:s.left y:s.y w:s.w h:s.h cols:4 rows:2 opacity:.12];
         }
@@ -669,123 +722,50 @@ static CSLayout csMove(CSLayout a, CSLayout b, double t) {
     // panel uncovers the face keys while the new shell stays in its place.
     for(int i=n-1;i>=0;i--){
         CSPlayer p=players[i]; BOOL fresh=i==n-1 && n>1;
-        CSLayout l=csLayout(n,i,p.name.length>0);
+        CSLayout l=csLayout(n,i);
         double move=csEase(arrival/.38);
         if(n>=2&&n<=5&&!fresh&&move<1){
-            CSLayout prev=csLayout(n-1,i,p.name.length>0);
+            CSLayout prev=csLayout(n-1,i);
             l=csMove(prev,l,move);
-            if(n==2) {
-                double rise=csEase(arrival/.094);
-                l.by=csMix(prev.by,149,rise);l.ny=csMix(prev.ny,157,rise);
-                l.bs=csMix(prev.bs,.94,rise);
-                l.bx=csMix(prev.bx,l.bx,rise);l.nx=csMix(prev.nx,l.nx,rise);
-            }
         }
         double alpha=fresh?csEase(arrival/.09):n==1?csEase(arrival/.23):1;
         double strength=p.lost?.35:p.age<0?.44:n==1?.44+.56*csEase(p.age/.23):1;
         [self field:p x:l.left y:l.y w:l.w h:l.h cols:MIN(n,4) rows:n>4?2:1 opacity:alpha*strength];
-        if(p.editing){[self edit:p layout:l count:n];continue;}
         double jump=p.age<0?0:sin(M_PI*csUnit(p.age/.36));
         double pulse=1+.024*p.response+.07*jump;
         if(fresh)pulse=(.92+.08*csEase(arrival/.22))*(1+.024*p.response);
-        if(n==1)l.x=csMix(960,l.x,csEase(p.age/.32));
-        if(n==1 && p.age<0) { l.cy=355; l.sw=706; l.sh=459; }
+        if(p.age<0 || p.lost) {
+            l.cy+=n>4?36:59;
+            l.sh=MIN(l.sh,n>4?199:485);
+        }
         l.cy-=p.response*(n>4?3:6);
         NSRect box=NSMakeRect(l.x-l.sw*pulse/2,l.cy-l.sh*pulse/2,l.sw*pulse,l.sh*pulse);
-        if(p.age>=0 && !(p.lost && n>=3)) {
-            CSPlayer ring=p;if(i>0)ring.age-=.06;
-            [self joinPulse:ring box:box];
-            double stamp=csUnit((p.age-(i?.12:.105))/.20);
-            [self number:p x:p.lost?l.bx-49:l.bx y:l.by scale:l.bs*(1+.24*(1-csEase(stamp))) opacity:alpha*csEase(stamp)];
-            double nameAlpha=n==3&&i<2?csUnit((fabs(l.ny-435)-210)/62):1;
-            if(n==5&&i<4&&move<1) {
-                // Fold to a point below the shell, open above it. This avoids
-                // crossing the photographed keys as the second row opens.
-                double fold=csUnit(fabs(move-.47)/.42);
-                if(move<.47) {
-                    l.nx=l.x;
-                    l.ny=l.cy+.5*l.sh+78;
-                } else {
-                    l.nx=l.bx+157; l.ny=l.by;
-                }
-                l.ns*=fold*fold;
-            }
-            if(!p.lost&&l.ns>.09)[self name:p.name x:l.nx y:l.ny width:l.nw scale:l.ns opacity:alpha*nameAlpha*csEase(stamp)];
-        }
-        if(p.age<0||p.lost){
-            double w=n>=4?330:n==3?444:p.lost?424:745, y=n>4?l.y+94:n==4?174:p.lost?154:n==1?712:162;
-            if (p.lost && n>=3) { w=n==3?370:297; y=l.y+(n>4?96:146); }
-            double x=n==1?960-w/2:p.lost&&n==2?l.x-40:n==3?l.x-w/2+47:l.x-w/2+(n>=4?39:0);
-            [self put:[NSString stringWithFormat:@"message%d-%d-%.0f-%d",p.lost,p.seat,w,p.connecting] frame:NSMakeRect(x,y-54,w,108)
-                opacity:alpha size:NSMakeSize(w,108) paint:^{
-                csQuad(csInk(),31,8,w,0,w-31,100,0,108);
-                csWord(p.lost?(n>=3?[NSString stringWithFormat:@"P%d  Away",p.seat]:@"Turn on a controller"):p.connecting?@"Connecting":@"Press any button",w*.5,54,52,w-62,.5,NSColor.whiteColor);
+        if(p.age>=0 && !p.lost)[self joinPulse:p box:box];
+        else {
+            double w=n>=4?321:n==3?409:536, y=l.y+(n>4?65:128);
+            double h=n>4?65:89, x=l.x-w*.5+(n>4?30:n>2?32:0);
+            [self put:[NSString stringWithFormat:@"message%d-%.0f-%.0f-%d",p.lost,w,h,p.connecting]
+                frame:NSMakeRect(x,y-h/2,w,h) opacity:alpha size:NSMakeSize(w,h) paint:^{
+                csQuad(csInk(),24,6,w,0,w-24,h-6,0,h);
+                csWord(p.lost?@"Turn back on":p.connecting?@"Connecting":@"Press a button",w*.5,h*.49,n>4?34:48,w-52,.5,NSColor.whiteColor);
             }];
         }
         [self pad:p box:box opacity:alpha*(p.lost?.4:1)];
     }
-    double ready=0;
+    double ready=loss?1:0;
     for(int i=0;i<n;i++) if(!players[i].lost) ready=MAX(ready,csEase(players[i].age/.30));
     [self footer:players count:n alpha:ready start:start];
-    if(start>=0) {
-        double t=csUnit((start-.12)/.45); t=t*t*(3-2*t);
-        [self put:@"exit" frame:NSMakeRect(-2680+t*2680,0,2680,1080) opacity:1 size:NSMakeSize(2680,1080) paint:^{
-            csQuad(csGold(),0,0,2680,0,2060,1080,0,1080);
-            csQuad(csInk(),0,0,2560,0,1940,1080,0,1080);
-        }];
-    }
 }
 static void csLocalKey(pad_kind kind,int f,double x,double y,double r) {
-    if(pad_kind_sideways(kind)||kind==PAD_OTHER){csPosition(NSMakePoint(x,y),f,r*.69);return;}
+    f^=pad_kind_by_letters(kind,dm_pad_letters());
+    if(pad_kind_sideways(kind)||kind==PAD_OTHER){csPosition(NSMakePoint(x,y),f>=2?f^1:f,r*.69);return;}
     NSString *glyph=csFace(art_of(kind)<0?ART_XBOX:art_of(kind),f);
     csDot(NSMakePoint(x,y),r,NSColor.whiteColor);csSymbol(glyph,NSMakePoint(x,y),r,csInk());
-}
-- (void)edit:(CSPlayer)p layout:(CSLayout)l count:(int)n {
-    BOOL tiny=n>4, slim=n>=3;
-    double mid=l.left+l.w/2, top=l.y;
-    double w=tiny?334:slim?363:666, h=tiny?47:76, step=tiny?52:84;
-    double first=top+(tiny?(top>0?106:119):271), s=tiny?31:slim?35:46;
-    double bx=tiny?mid-51:slim?mid-53:mid-168;
-    [self number:p x:bx y:top+(tiny?(top>0?56:73):146) scale:tiny?.355:slim?.64:.91 opacity:1];
-    if(!tiny){
-        p.test=YES;
-        [self pad:p box:NSMakeRect(mid+(slim?48:36),slim?84:77,slim?164:259,slim?127:174) opacity:1];
-    }
-    NSString *key=[NSString stringWithFormat:@"edit-%d-%d-%d-%@-%d-%d",n,p.seat,p.kind,p.name,p.row,top>0];
-    [self put:key frame:NSMakeRect(mid-442,top,884,tiny?392:801) opacity:1 size:NSMakeSize(884,tiny?392:801) paint:^{
-        NSArray *options=@[@"Name",@"Player #",@"My controller",@"Connect a controller",@"Leave"];
-        for(int j=0;j<CG_ROWS;j++){
-            double x=442-w*.5+(tiny?42-14*j:slim?14-10*j:4-17*j);
-            double y=first-top+j*step,cut=tiny?11:19;
-            NSColor *ink=j==p.row?csInk():NSColor.whiteColor;
-            csQuad(csInk(),x+cut,y,x+w,y,x+w-cut,y+h,x,y+h);
-            if(j==p.row)csQuad(csGold(),x+cut-4,y-5,x+w-4,y-5,x+w-cut-4,y+h-6,x-4,y+h-6);
-            double ty=y+h/2-2;
-            csWord(options[j],x+(slim?23:41),ty,s,j<2?w*.40:w-81,0,ink);
-            if(j<2){
-                csWord(@"‹",x+w*.50,ty,s*1.35,27,.5,ink);
-                csWord(!j?(p.name.length?p.name:@"＋"):[NSString stringWithFormat:@"P%d",p.seat],x+w*.705,ty,s,w*.29,.5,ink);
-                csWord(@"›",x+w*.90,ty,s*1.35,27,.5,ink);
-            }else if(j==2||j==3)csWord(@"›",x+w-45,ty,s*1.4,28,.5,ink);
-        }
-        double y=tiny?(top>0?57:73):733;
-        double dx=tiny?487:slim?421:477;
-        csSave();csShadow(2,5,csInk());
-        if(!tiny) {
-            double cx=slim?236:139;
-            csLocalKey(p.kind,0,cx,y,slim?22:26);
-            csWord(@"Choose",cx+(slim?34:45),y,slim?34:40,slim?137:197,0,NSColor.whiteColor);
-        }
-        csLocalKey(p.kind,1,dx,y,tiny?18:slim?22:26);
-        csWord(@"Done",dx+(tiny?28:slim?34:44),y,tiny?31:slim?34:40,128,0,NSColor.whiteColor);
-        csRestore();
-    }];
 }
 - (void)controls:(CSPlayer)p {
     BOOL ps=pad_kind_make(p.kind)==PAD_PLAYSTATION, side=pad_kind_sideways(p.kind);
     BOOL nx=p.kind<=PAD_JOYCON2_R, byLetter=pad_kind_by_letters(p.kind,dm_pad_letters());
     int model=art_of(p.kind); if(model<0)model=ART_XBOX;
-    p.test=YES;
     NSColor *accent=csRGB(ps?0x1057c8:0xc50a25);
     [self put:[NSString stringWithFormat:@"controls%d",p.seat] frame:NSMakeRect(0,0,1920,1080) opacity:1 size:NSMakeSize(1920,1080) paint:^{
         csGradient(NSMakeRect(0,0,1920,1080),csRGB(0xfdfdff),csRGB(0xcbd2dc),90);
@@ -793,9 +773,8 @@ static void csLocalKey(pad_kind kind,int f,double x,double y,double r) {
         csQuad(box_white(.47),0,867,1920,211,1920,393,0,892);
         csQuad(csTint(p.seat,1),0,0,1920,0,1920,131,0,183);
         csQuad(csInk(),0,0,905,0,788,177,0,201);
-        csType(@"My controller",119,110,77,613,0,NSColor.whiteColor,YES,.15,0);
-        csType([NSString stringWithFormat:@"P%d",p.seat],1740,89,66,139,.5,NSColor.whiteColor,YES,.18,7);
-        csWord(@"Default controls",1551,87,36,343,1,NSColor.whiteColor);
+        csType(@"Controls",119,110,77,613,0,NSColor.whiteColor,YES,.15,0);
+        csWord(@"Default controls",1792,87,44,498,1,NSColor.whiteColor);
     }];
     NSRect box=NSMakeRect(519,269,882,529);
     [self pad:p box:box opacity:1];
@@ -827,6 +806,7 @@ static void csLocalKey(pad_kind kind,int f,double x,double y,double r) {
             NSArray *actions=@[@"Shield",@"Grab",@"Move",@"Taunt",@"Pause",@"Shield",@"Grab",@"Jump",@"Attack",@"Special",@"Smash attack"];
             NSArray *caps=ps?@[@"L2",@"L1",@"L stick",@"✚",@"≡",@"R2",@"R1",@"△",@"○",@"×",@"R stick"]:
                 @[@"LT",@"LB",@"L stick",@"✚",@"≡",@"RT",@"RB",@"Y",@"B",@"A",@"R stick"];
+            if(p.kind==PAD_OTHER && (i==1 || i==6))caps=@[@"LT",@"SL",@"L stick",@"✚",@"Start",@"RT",@"SR",@"Y",@"B",@"A",@"R stick"];
             if(nx) caps=@[@"ZL",side?@"SL":@"L",side?@"Stick":@"L stick",@"✚",csStart(p.kind),@"ZR",side?@"SR":@"R",
                 csFace(model,2),csFace(model,0),csFace(model,1),@"R stick"];
             if(byLetter && (i==8||i==9)) actions=@[@"Shield",@"Grab",@"Move",@"Taunt",@"Pause",@"Shield",@"Grab",@"Jump",@"Special",@"Attack",@"Smash attack"];
@@ -859,27 +839,12 @@ static void csLocalKey(pad_kind kind,int f,double x,double y,double r) {
     }
     [self put:[NSString stringWithFormat:@"testhelp%d",p.kind] frame:NSMakeRect(0,796,1920,300) opacity:1 size:NSMakeSize(1920,300) paint:^{
         csFooterBase();
-        double x=csKey(nx?(side?@"SL":@"L"):ps?@"L1":@"LB",119,162,49,NSColor.whiteColor,csInk());
-        x=csKey(nx?(side?@"SR":@"R"):ps?@"R1":@"RB",x,162,49,NSColor.whiteColor,csInk());
-        for(int j=0;j<2;j++){
-            double tx=j?1653:x+16;
-            csWord(@"Hold",tx,135,30,135,0,box_white(.75));
-            csWord(j?@"Done":@"Connect a controller",tx,184,46,j?164:536,0,NSColor.whiteColor);
-        }
-        if(side || p.kind==PAD_OTHER)csPosition(NSMakePoint(1566.5,162),1,20);
-        else csKey(csFace(model,1),1535,162,63,NSColor.whiteColor,csInk());
+        csWord(@"Hold",1653,135,30,135,0,box_white(.75));
+        csWord(@"Back",1653,184,46,164,0,NSColor.whiteColor);
+        if(side || p.kind==PAD_OTHER)csPosition(NSMakePoint(1566.5,162),1^byLetter,20);
+        else csKey(csFace(model,1^byLetter),1535,162,63,NSColor.whiteColor,csInk());
         csHoldRing(NSMakePoint(1566.5,162),45,0,csGold());
     }];
-    if(p.connectHold!=0 && ((p.keys&(DM_BTN_L|DM_BTN_R))!=(DM_BTN_L|DM_BTN_R))) {
-        int step=round(64*csUnit(fabs(p.connectHold)));
-        [self put:[NSString stringWithFormat:@"connect-%d",step]
-            frame:NSMakeRect(p.connectHold<0?102:229,914,146,88) opacity:1 size:NSMakeSize(146,88) paint:^{
-            NSBezierPath *track=art_rr(NSMakeRect(7,9,132,70),20);
-            art_edge(track,box_white(.26),4);
-            CGFloat length=2*(132+70)-8*20+2*M_PI*20,dash[]={length*(step+.001)/64,2*length};
-            [track setLineDash:dash count:2 phase:0];art_edge(track,csGold(),5);
-        }];
-    }
     if(p.hold>0){
         int step=(int)round(96*csUnit(p.hold));
         [self put:[NSString stringWithFormat:@"hold%d",step] frame:NSMakeRect(1511.5,903,110,110)
@@ -924,42 +889,56 @@ static void csLocalKey(pad_kind kind,int f,double x,double y,double r) {
                 art_edge(art_disc(c,29),csInk(),13); art_edge(art_disc(c,29),csGold(),8);
             }
             csRestore();
-            csWord(i>=4?@"Hold until the lights move":i<2?@"Hold until the light flashes":@"Hold until the lights flash",784,91,63,1030,0,csGold());
-            csWord(i==0?@"Then click Connect in Mac Bluetooth settings":i==1?@"PS + Create on PS5, PS + Share on PS4":@"Then let go",784,168,44,1030,0,NSColor.whiteColor);
+            csWord(@(cg_hint[i]),784,91,63,1030,0,csGold());
+            csWord(@(cg_hint_end[i]),784,168,44,1030,0,NSColor.whiteColor);
         }];
     }
 }
+static NSString *csStatus(pair_display v) {
+    if(v.air)return v.air==1?@"Bluetooth is off":@"Allow Bluetooth";
+    if(v.count)return [NSString stringWithFormat:@"Connecting %s",cg_name(v.kind)];
+    if(v.failed || v.state==PAIR_FAILED)return @(cg_failed);
+    if(v.state==PAIR_READY)return [NSString stringWithFormat:@"%s connected",cg_name(v.kind)];
+    return @"Looking for controllers";
+}
+static NSString *csInstruction(pair_display v) {
+    if(v.air)return @(cg_no_air[v.air-1]);
+    if(v.manual)return @(cg_manual);
+    if(v.refresh)return @(cg_signal);
+    if(v.count)return @"Keep it turned on";
+    if(v.failed || v.state==PAIR_FAILED)return @(v.focus==1 || pad_kind_make(v.kind)==PAD_PLAYSTATION?cg_ps_retry:cg_retry);
+    if(v.state==PAIR_READY)return v.wake?@"Press a button to join":@"Ready to play";
+    return @(cg_hint_end[v.focus]);
+}
 - (void)connections:(double)alpha {
     pair_display v=self.radio;
-    NSString *key=[NSString stringWithFormat:@"connect-page-%d-%d-%d-%d-%d-%u-%d",v.focus,v.air,v.state,v.kind,v.failed,v.connected,v.hand];
-    [self put:key frame:NSMakeRect(0,0,1920,1080) opacity:alpha size:NSMakeSize(1920,1080) paint:^{
+    NSString *key=[NSString stringWithFormat:@"connect-page-%d-%d-%d-%d-%d-%u-%d-%d-%d-%d-%d-%d",v.focus,v.air,v.state,v.kind,v.failed,v.connected,v.hand,v.setup,v.manual,v.refresh,v.count,v.wake];
+    [self put:@"connect-paper" frame:NSMakeRect(0,0,1920,1080) opacity:alpha size:NSMakeSize(1920,1080) paint:^{
         csGradient(NSMakeRect(0,0,1920,1080),csRGB(0xf8fafd),csRGB(0xc8ced8),86);
         csQuad(box_white(.46),0,0,1920,685,1920,817,0,337);
         csQuad(box_white(.31),0,870,1920,102,1920,393,0,942);
         csQuad(csRGB(0xe41227),0,0,1920,0,1920,134,0,201);
         csQuad(csInk(),0,0,1352,0,1230,196,0,233);
         csType(@"Connect a controller",116,120,96,1177,0,NSColor.whiteColor,YES,.16,0);
-        NSString *status=@"Looking for controllers";
-        if(v.state==PAIR_FAILED || (v.failed && !v.count)) status=@"Couldn’t connect";
-        else if(v.state==PAIR_READY)status=[NSString stringWithFormat:@"%s connected",cg_name(v.kind)];
-        else if(v.count) status=[NSString stringWithFormat:@"Connecting  ·  %s",cg_name(v.kind)];
-        if(v.air)status=@"Bluetooth unavailable";
-        csWord(status,1800,80,37,407,1,NSColor.whiteColor);
+    }];
+    NSString *status=csStatus(v);
+    [self put:[@"status-" stringByAppendingString:status] frame:NSMakeRect(1376,40,462,80) opacity:alpha size:NSMakeSize(462,80) paint:^{
+        csWord(status,424,40,37,407,1,NSColor.whiteColor);
+    }];
+    CGFloat x=244+v.focus*284+(v.focus>=4?36:0);
+    [self put:@"connect-focus" frame:NSMakeRect(x-150,238,300,328) opacity:alpha size:NSMakeSize(300,328) paint:^{
+        csQuad(csGold(),26,9,299,1,275,318,1,326);
+        csQuad(csInk(),26,9,299,1,298,9,25,17);
+    }];
+    [self put:@"connect-gallery" frame:NSMakeRect(0,235,1920,845) opacity:alpha size:NSMakeSize(1920,845) paint:^{
+        CGContextTranslateCTM(csContext(),0,-235);
         int face[]={ART_XBOX,ART_SONY,ART_PRO,ART_J1_PAIR,ART_PRO2,ART_J2_PAIR};
         int side[]={ART_XBOX_TOP,ART_SONY,ART_PRO_TOP,ART_J1_RAIL,ART_PRO2_TOP,ART_J2_RAIL};
-        NSArray *labels=@[@"Xbox",@"PlayStation",@"Switch Pro",@"Joy-Con",@"Switch 2 Pro",@"Joy-Con 2"];
         for(int i=0;i<6;i++) {
             double x=244+i*284+(i>=4?36:0);
-            if(i==v.focus) {
-                csQuad(csGold(),x-124,247,x+149,239,x+125,556,x-149,564);
-                csQuad(csInk(),x-124,247,x+149,239,x+148,247,x-125,255);
-            }
             art_put photo=art_fit(face[i],NSMakeRect(x-121,288,242,180));
             art_draw_raised(photo,1);
-            csWord(labels[i],x,525,39,250,.5,csInk());
-            if(v.connected & (1u<<i)) {
-                csDot(NSMakePoint(x+96,297),26,csInk()); csWord(@"✓",x+96,297,33,40,.5,csGold());
-            }
+            csWord(@(cg_cards[i]),x,525,39,250,.5,csInk());
         }
         csQuad(csInk(),0,604,1920,546,1920,1080,0,1080);
         for(int i=0;i<6;i++) {
@@ -971,35 +950,48 @@ static void csLocalKey(pad_kind kind,int f,double x,double y,double r) {
                 art_edge(art_disc(o,16),csInk(),10); art_edge(art_disc(o,16),csGold(),6);
             }
         }
-        NSString *hold=v.focus<2?@"Hold until the light flashes":v.focus<4?@"Hold until the lights flash":@"Hold until the lights move";
-        NSString *next=v.focus==0?@"Then click Connect in Mac Bluetooth settings or use a cable":v.focus==1?@"PS + Create on PS5, PS + Share on PS4":@"Then let go";
-        if(v.failed || v.state==PAIR_FAILED)next=@"Click Connect in Mac Bluetooth settings or use a cable";
-        if(v.air)next=@(cg_no_air[v.air-1]);
+    }];
+    for(int i=0;i<6;i++)if(v.connected & (1u<<i)) {
+        double at=244+i*284+(i>=4?36:0);
+        [self put:@"connected" frame:NSMakeRect(at+66,267,60,60) opacity:alpha size:NSMakeSize(60,60) paint:^{
+            csDot(NSMakePoint(30,30),26,csInk()); csWord(@"✓",30,30,33,40,.5,csGold());
+        }];
+    }
+    [self put:key frame:NSMakeRect(0,790,1920,290) opacity:alpha size:NSMakeSize(1920,290) paint:^{
+        CGContextTranslateCTM(csContext(),0,-790);
+        NSString *hold=(v.air || v.count || v.failed || v.state==PAIR_FAILED || v.state==PAIR_READY)?status:@(cg_hint[v.focus]);
+        NSString *next=csInstruction(v);
         csWord(hold,111,837,46,1189,0,csGold());
         csWord(next,111,913,39,1197,0,NSColor.whiteColor);
         csRect(NSMakeRect(1340,806,2,149),box_white(.32));
         csLocalKey(v.hand,0,1416,837,24);
-        csWord(v.focus?@"Open steps":@"Mac Bluetooth",1464,837,41,337,0,csGold());
+        csWord(@"More help",1464,837,41,337,0,csGold());
         csLocalKey(v.hand,1,1416,913,24);
         csWord(@"Back",1464,913,36,117,0,NSColor.whiteColor);
-        csWord(@"‹    ›",1718,909,64,148,.5,csGold());
+        if(v.setup) {
+            csLocalKey(v.hand,3,139,1006,24);
+            csWord(@"One-time setup",186,1006,39,325,0,csGold());
+            csWord(@(cg_setup),542,1006,36,1260,0,NSColor.whiteColor);
+        }
     }];
 }
-- (void)show:(const CSPlayer *)players count:(int)n page:(int)page time:(double)now
-     arrival:(double)arrival start:(double)start {
-    [CATransaction begin]; [CATransaction setDisableActions:YES]; _cursor=0;
-    if(page==15)[self connections:1];
+- (void)layoutScene:(const CSScene *)scene {
+    const CSPlayer *players=scene->players;
+    int n=scene->count, page=scene->page;
+    double now=scene->time, arrival=scene->arrival, start=_start;
+    _plan=[NSMutableArray array];
+    if(page==CG_CONNECT)[self connections:1];
     else if(!n) [self empty:1 time:self.radio.air || self.radio.failed?0:now];
-    else if(page==5||page==8) [self controls:players[page==8 && n>1?1:0]];
+    else if(page==CG_TEST) [self controls:players[0]];
     else {
         if(n==1&&arrival<.28) [self empty:1-csEase(arrival/.28) time:now-arrival];
-        [self lineup:players count:n page:page arrival:arrival start:start];
+        [self lineup:players count:n arrival:arrival start:start];
     }
     pair_display v=self.radio;
-    if(page!=15 && start<0 && (v.air || v.failed || v.state==PAIR_FAILED)) {
-        NSString *line=v.air ? @(cg_no_air[v.air-1]) : @"Click Connect in Mac Bluetooth settings or use a cable";
-        if(n && page!=5 && page!=8) {
-            [self put:[@"band-" stringByAppendingString:line] frame:NSMakeRect(0,976,895,70) opacity:1 size:NSMakeSize(895,70) paint:^{
+    if(page!=CG_CONNECT && start<0 && (v.air || v.failed || v.manual || v.refresh || v.state==PAIR_FAILED)) {
+        NSString *line=v.air ? @(cg_no_air[v.air-1]) : csInstruction(v);
+        if(n && page!=CG_TEST) {
+            [self put:[@"band-" stringByAppendingString:line] frame:NSMakeRect(0,995,895,70) opacity:1 size:NSMakeSize(895,70) paint:^{
                 csWord(line,118,28,31,764,0,csGold());
             }];
         } else if(!n) {
@@ -1008,7 +1000,53 @@ static void csLocalKey(pad_kind kind,int f,double x,double y,double r) {
             }];
         }
     }
-    while(_cursor<_layers.count) { CALayer *l=_layers[_cursor++]; l.hidden=YES;l.contents=nil; }
-    [CATransaction commit];
+}
+// Until a new layout is complete, keep the previous layout moving with the
+// latest sticks and clock. Reuse its artwork without queuing obsolete work.
+- (void)animateVisible {
+    CSScene old=_shown;
+    double dt=fmax(0,_next.time-old.time);
+    old.time+=dt; old.arrival+=dt;
+    for(int i=0;i<old.count;i++) {
+        CSPlayer *p=&old.players[i];
+        if(p->age>=0)p->age+=dt;
+        for(int j=0;j<_next.count;j++) {
+            CSPlayer q=_next.players[j];
+            if(p->seat!=q.seat || p->kind!=q.kind)continue;
+            p->lx=q.lx; p->ly=q.ly; p->rx=q.rx; p->ry=q.ry;
+            p->response=q.response;
+            break;
+        }
+    }
+    NSMutableArray *pending=_plan;
+    _replaying=YES; _missing=NO; _radio=old.radio;
+    [self layoutScene:&old];
+    [self applyPlan:_missing?_visible:_plan];
+    _replaying=NO; _radio=_next.radio; _plan=pending;
+}
+- (void)show:(const CSPlayer *)players count:(int)n page:(int)page time:(double)now
+     arrival:(double)arrival start:(double)start {
+    if(n<0 || n>8)return;
+    _start=start;
+    _next=(CSScene){.count=n,.page=page,.time=now,.arrival=arrival,.radio=self.radio};
+    if(n)memcpy(_next.players,players,n*sizeof(*players));
+    [self layoutScene:&_next];
+    // Pin the last working set of each page. The evictable cache alone can
+    // be smaller than one eight-player frame and used to repaint it forever.
+    _pages[page]=_plan;
+    [self present];
+    if(_plan && _visible)[self animateVisible];
+    // A short X/Y tap selects its page on release. Start the artwork while
+    // the button is down so a cold page has the length of the tap to paint.
+    if(page==CG_LINEUP && start<0 && !_synchronous)for(int i=0;i<n;i++) {
+        CSPlayer p=players[i];
+        if(p.age<0 || p.lost)continue;
+        uint64_t keys=pad_kind_by_letters(p.kind,dm_pad_letters()) ? dm_face_by_letter(p.keys) : p.keys;
+        if(!(keys&(DM_BTN_X|DM_BTN_Y)))continue;
+        NSMutableArray *visible=_plan; _plan=[NSMutableArray array];
+        if(keys&DM_BTN_X) { p.keys=0; [self controls:p]; _pages[CG_TEST]=_plan; }
+        else { [self connections:1]; _pages[CG_CONNECT]=_plan; }
+        _plan=visible; break;
+    }
 }
 @end

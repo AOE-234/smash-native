@@ -2,7 +2,8 @@
 # Smash's own help and notice pages, without the game, a window or a sound: test_web_pages.sh [<the game's html folder> [<page or page>button> ...]] (default: the installed app's, all). About a minute.
 # Every page of the English Mode Guide, how-to-play pages and notices is opened by the engine's own page viewer (hle_web.c, web_apple.m, as they are now) and worked with a controller
 # alone: words, pictures and button signs are there, it can be left, and "Details" opens and leads back. A name a page listens for (NX...) that the viewer never says fails too.
-T="${0:A:h}"; H="$T/../engine/dm/host"; G=01006A800016E000; HTML="${1:-$T/../app/Smash.app/Contents/Resources/game/html}"; HTML="${HTML:A}"; FONT="${DM_FONT_DIR:-${HTML:h:h}/font}"
+T="${0:A:h}"; H="$T/../engine/dm/host"; G=01006A800016E000; source "$T/run_guard.sh" || exit 2
+HTML="${1:-$(smash_bundle "$T/../app")/Contents/Resources/game/html}"; HTML="${HTML:A}"; FONT="${DM_FONT_DIR:-${HTML:h:h}/font}"
 DOC=($HTML/html*/html-document/contents.htdocs(N)); [ -d "$DOC[1]/help/html/USen" ] || { echo "no help pages in $HTML"; exit 1; }
 B="$(mktemp -d "${TMPDIR:-/tmp}/test_web_pages.XXXXXX")"; trap 'rm -rf "$B"' EXIT; bad=0
 for n in $(grep -rhoE "'NX[A-Za-z]+'" --include='*.js' --include='*.html' "$DOC[1]" | tr -d "'" | sort -u); do grep -q "'$n'" "$H/web_apple.m" || { echo "FAIL the pages wait for $n, which the viewer never sends"; bad=1; }; done

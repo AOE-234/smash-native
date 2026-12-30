@@ -24,7 +24,7 @@ for i in {{1..20}}; do sleep 0.1; done; mkdir -p "$2"; echo $game > "$2/pid"
 """
 PS = """#!/bin/zsh
 [ "$1" = -Axww ] || exec /bin/ps "$@"
-echo "77 /usr/bin/other"; n=$(cat "{0}/looks" 2> /dev/null); echo $((n + 1)) > "{0}/looks"; [ -e "{0}/player" ] && echo "4711 /Users/x/Desktop/Games/Smash.app/Contents/MacOS/Smash"; exit 0
+echo "77 /usr/bin/other"; n=$(cat "{0}/looks" 2> /dev/null); echo $((n + 1)) > "{0}/looks"; [ -e "{0}/player" ] && echo "4711 /Users/x/Desktop/Games/Super Smash Bros. Ultimate.app/Contents/MacOS/Smash"; exit 0
 """
 
 

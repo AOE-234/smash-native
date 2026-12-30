@@ -398,7 +398,7 @@ $(B)/t_swkbd_osk: t_swkbd_osk.c ../swkbd_osk.h ../host_nav.h ../dm_input.h | $(B
 $(B)/t_host_dialog: t_host_dialog.c ../host_dialog.h ../host_nav.h ../front.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_host_dialog.c
 $(B)/t_osk_view_mac: t_osk_view_mac.m ../ctrl_pair.h ../ctrl_players_mac.h ../ctrl_stage_mac.h ../osk_view_mac.h ../host_dialog_mac.h ../home_quit_mac.h ../swkbd_osk.h ../host_dialog.h ../host_nav.h ../front.h ../ctrl_guide_mac.h ../ctrl_art_mac.h ../ctrl_guide.h ../pad_glyph.h ../dm_input.h | $(B)
-	$(CLANG) -O1 -g -fobjc-arc -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_osk_view_mac.m -framework Cocoa -framework QuartzCore -framework ImageIO
+	$(CLANG) -O1 -g -fobjc-arc -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_osk_view_mac.m -framework Cocoa -framework QuartzCore -framework IOSurface -framework ImageIO
 # The app's first start: the progress inside it is copied whole or not at all (native_app.m)
 run: $(B)/t_native_app
 $(B)/t_native_app: t_native_app.m ../native_app.m ../save_sync.c ../save_sync.h | $(B)

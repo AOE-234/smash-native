@@ -1,12 +1,17 @@
 #!/bin/zsh
-# tools/make_app.sh [folder] [name] [bundle id]: puts together the Mac app: Smash.app, the game by itself. Everything it needs is inside; it is signed with the hardened runtime and no exceptions.
-# Large files are copy-on-write clones, so the app takes little new room on this disk. Default: build/app/Smash.app
+# tools/make_app.sh [folder] [name] [bundle id]: puts together the Mac app: Super Smash Bros. Ultimate.app. Everything it needs is inside; it is signed with the hardened runtime and no exceptions.
+# Large files are copy-on-write clones, so the app takes little new room on this disk. Default: build/app/Super Smash Bros. Ultimate.app
 # PROGRAM=<file> CODE=<folder>: another program and the tables of its code (tools/make_sweep.sh, the test app that plays a list of matches)
 # FINAL=<folder>: another set of finished graphics than build/final (docs/verify.md, "A new big macOS")
 # Never over the app in use: app/ and Desktop/Games are refused, also through a link and from a working copy. tools/install_app.sh puts a finished one there, after the player's yes
 # Anything missing, uncopied or wrongly signed ends it with exit code 1 and "NOT FINISHED": then the app must not be used. tools/check_app.sh judges a finished one
 P="${0:A:h:h}"; cd "$P" || exit 1
-D="${1:-$P/build/app}"; N="${2:-Smash}"; ID="${3:-local.player.smash}"; A="$D/$N.app"; C="$A/Contents"; R="$C/Resources"; B="$P/build/step1"; LIB="$B/shader/cache/b-14a987267e99.img"; L="${${FINAL:-$P/build/final}:a}"; F="$L/pso-full"
+source "$P/tools/controller_sign.sh" || exit 1
+source "$P/tools/run_guard.sh" || exit 1
+D="${1:-$P/build/app}"; N="${2:-Smash}"; ID="${3:-local.player.smash}"
+[[ $N == "$SMASH_TITLE" ]] && N=Smash
+title="$N"; [[ $N == Smash ]] && title="$SMASH_TITLE"
+A="$D/$title.app"; C="$A/Contents"; R="$C/Resources"; B="$P/build/step1"; LIB="$B/shader/cache/b-14a987267e99.img"; L="${${FINAL:-$P/build/final}:a}"; F="$L/pso-full"
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 no() { echo "$A: NOT FINISHED: $1"; exit 1; }
 put() { [ -e "$1" ] || no "missing: $1"; [ -f "$2" ] && cmp -s "$1" "$2" && return; cp -c "$1" "$2.new" && chmod u+rw "$2.new" && mv -f "$2.new" "$2" || no "could not copy $1"; }
@@ -16,7 +21,7 @@ putbig() { [ -f "$2" ] && [ "$(stat -f '%z %m' "$1")" = "$(stat -f '%z %m' "$2")
 putdir() { [ -d "$2" ] && return; [ -d "$1" ] || no "missing: $1"; rm -rf "$2.new"; cp -Rc "$1" "$2.new" && mv "$2.new" "$2" || no "could not copy $1"; }
 # what an earlier build left in one of the app's folders and this one does not have
 only() { for f in "$2"/*(.N); do [ -e "$1/${f:t}" ] || { echo "left over from an earlier build, taken out: ${f:t}"; rm -f "$f" || no "could not take out $f"; }; done; }
-source "$P/tools/run_guard.sh" || no "tools/run_guard.sh is missing"; main="$P"; [ "${P:h:t}" = build ] && main="${P:h:h}"
+main="$P"; [ "${P:h:t}" = build ] && main="${P:h:h}"
 w="$(guard_overlap "$A" "$P/app" "$main/app" "$HOME/Desktop/Games" "${GUARD_PLAYER:h}")" && no "$w holds the app in use, and nothing was written. Pack into build/, then tools/install_app.sh"
 guard_folder "$A" || exit 1
 # Before the app is touched: the program, and the finished pipelines
@@ -60,12 +65,12 @@ cat > "$C/Info.plist" <<X
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-	<key>CFBundleDisplayName</key><string>$N</string>
+	<key>CFBundleDisplayName</key><string>$title</string>
 	<key>CFBundleExecutable</key><string>$N</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>$ID</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleName</key><string>$N</string>
+	<key>CFBundleName</key><string>$title</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>13.0.5</string>
 	<key>CFBundleVersion</key><string>1</string>
@@ -83,8 +88,5 @@ cat > "$C/Info.plist" <<X
 X
 plutil -lint "$C/Info.plist" > /dev/null || no "its Info.plist is broken"
 printf 'APPL????' > "$C/PkgInfo"
-out="$(codesign -f -s - -o runtime --timestamp=none "$A" 2>&1)" || no "it could not be signed: $out"
-codesign --verify --strict "$A" || no "its signature is not whole"
-sig="$(codesign -dv "$A" 2>&1)" || no "its signature cannot be read"; flags="$(echo "$sig" | grep -oE 'flags=[^ ]+')"; echo "$flags" | grep -qE '[(,]runtime[,)]' || no "it is signed without the hardened runtime ($flags)"
-ent="$(codesign -d --entitlements - --xml "$A" 2> /dev/null)" || no "its entitlements cannot be read"; [ -z "$ent" ] || no "it carries entitlements: $ent"
-echo "$A: signed and whole, $flags, no entitlements, $(du -sh "$A" | cut -f1)"
+pair_pack "$A" "$ID" || no "the app or Controller Helper could not be signed or verified"
+echo "$A: signed and whole, $(du -sh "$A" | cut -f1)"

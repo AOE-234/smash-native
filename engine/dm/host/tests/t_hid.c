@@ -2450,14 +2450,6 @@ int main(void) {
         CHECK(pad_slot_take_lowest(&f, &o[DM_PLAYERS], "pad") == -1, "press: none left when every player is held");
         CHECK(pad_slot_take_lowest(&f, NULL, "pad") == -1, "press: no owner, no slot");
         {
-            pad_slots changes={0};
-            pad_slot_take(&changes,&x,"One"); pad_slot_take(&changes,&y,"Two");
-            strcpy(changes.last[2],"Away");
-            CHECK(pad_slot_change(&changes,&x,1,0)==3 && !strcmp(changes.last[3],"One") && !*changes.last[0],"move skips away and occupied");
-            CHECK(pad_slot_change(&changes,&x,-1,0)==0,"move back");
-            CHECK(pad_slot_change(&changes,&x,0,1)==-1 && pad_slot_left(&changes,&x) && !pad_slot_ready(&changes,&x,DM_BTN_A),"leave");
-            CHECK(!pad_slot_ready(&changes,&x,0) && pad_slot_ready(&changes,&x,DM_BTN_A),"rejoin after release");
-            pad_slot_free(&changes,&x); CHECK(!pad_slot_left(&changes,&x),"disconnect while out");
             dm_pad_set_player(1,DM_BTN_A,100,200,300,400); int32_t axes[4]; dm_pad_peek_axes(1,axes);
             CHECK(axes[1]==200 && axes[2]==300,"stick positions");
             dm_pad_wait_release(); dm_pad_set_player(1,DM_BTN_A|DM_BTN_B,0,0,0,0);

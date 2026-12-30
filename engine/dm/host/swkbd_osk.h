@@ -4,7 +4,7 @@
 //   d-pad up / down  another key      d-pad left / right, L / R  the caret, letter by letter
 //   X  delete      Y  space      a stick pressed in  Shift, Caps, off      +  done      -  cancel
 // The key in focus stays where it is while the d-pad moves the caret: a thumb that rolls from left or right onto up or down moves nothing until the d-pad is let go (osk_pad).
-// X and Y are the buttons printed so: on an Xbox pad the printed X is where Smash reads Y (osk_labels). Of several at once the safe one wins: - before B before + before the rest.
+// Of several at once the safe one wins: - before B before + before the rest.
 // A held B empties the text and stops there; canceling takes a new press. X never cancels. Pressing the left stick in moves nothing, however far it tips over with the press.
 // The text is UTF-16, as the game counts it: a character past U+FFFF is two units, never half of one. Done waits for the game's minimum length, as the Switch's own keyboard does.
 #pragma once
@@ -32,7 +32,6 @@ typedef struct {
     host_nav nav; int pad;             // pad: what the d-pad is used for until it is let go (osk_pad): 1 the caret, 2 the keys
     int focus, fx;                     // the key in focus, and the half unit it was entered at: up and down keep to it past a wide key
     int shift, symbols;                // shift: 0 off, 1 for the next character, 2 Caps
-    int swap;                          // the printed X is where Smash reads Y (osk_labels)
     double still, held;                // until when the stick is left alone; when the repeating button went down
     double slid; int slid_focus, slid_fx;   // when the stick last set off, and the key it left
     int len, caret, max, min, note;    // in UTF-16 units
@@ -104,9 +103,9 @@ static inline uint64_t osk_pad(swkbd_osk *q, uint64_t b) {
 static inline void osk_mask(swkbd_osk *q, uint64_t b, const int32_t a[4]) { hn_mask(&q->nav, osk_bits(b), a); q->pad = 0; }
 // Opens it over init (n units) with the buttons and sticks as they are now. max: at most so many units (0 or less: the most there is room for)
 static inline void osk_open(swkbd_osk *q, const uint16_t *init, int n, int max, int min, uint64_t b, const int32_t a[4]) {
-    uint32_t rev = q->rev; int swap = q->swap;
+    uint32_t rev = q->rev;
     memset(q, 0, sizeof *q);
-    q->rev = rev + 1; q->swap = swap; q->slid = -1; q->phase = OSK_OPEN;
+    q->rev = rev + 1; q->slid = -1; q->phase = OSK_OPEN;
     q->max = max > 0 && max < OSK_TEXT_MAX ? max : OSK_TEXT_MAX;
     q->min = min < 0 ? 0 : min > q->max ? q->max : min;
     for (int i = 0; init && i < n && init[i]; i++) {   // half a pair is no character
@@ -156,12 +155,6 @@ static inline void osk_move(swkbd_osk *q, hn_dir d) {
 }
 static inline int osk_key_repeats(int i) { int k = osk_key_at(i).kind; return k == OSK_CHAR || k == OSK_SPACE || k == OSK_DELETE || k == OSK_LEFT || k == OSK_RIGHT; }
 
-// The controller used last has its printed X where Smash reads Y (pad_glyph.h pad_swaps_xy). What is held from before does not turn from deleting to typing spaces
-static inline void osk_labels(swkbd_osk *q, int swap) {
-    if (q->swap == !!swap) return;
-    q->swap = !!swap; q->rev++;
-    if (q->nav.rep & (DM_BTN_X | DM_BTN_Y)) q->nav.rep = 0;
-}
 // The badge that says what a letter key types now
 static inline const char *osk_shift_name(const swkbd_osk *q) { return q->shift == 2 ? "ABC" : q->shift ? "Abc" : "abc"; }
 
@@ -169,7 +162,7 @@ static inline const char *osk_shift_name(const swkbd_osk *q) { return q->shift =
 static inline osk_phase osk_step(swkbd_osk *q, double now, uint64_t b, const int32_t a[4]) {
     if (q->phase == OSK_SETTLE && hn_settled(&q->nav, now, b, a)) q->phase = OSK_IDLE;
     if (q->phase != OSK_OPEN) return q->phase;
-    const uint64_t del = q->swap ? DM_BTN_Y : DM_BTN_X, space = q->swap ? DM_BTN_X : DM_BTN_Y, back = DM_BTN_L | OSK_BACK, forth = DM_BTN_R | OSK_FORTH;
+    const uint64_t del = DM_BTN_X, space = DM_BTN_Y, back = DM_BTN_L | OSK_BACK, forth = DM_BTN_R | OSK_FORTH;
     b = osk_pad(q, osk_bits(b));
     if (b & ~q->nav.masked & DM_BTN_LS) {
         if (!(q->nav.was & DM_BTN_LS) && q->slid >= 0 && now - q->slid < OSK_CLICK_S) { q->focus = q->slid_focus; q->fx = q->slid_fx; q->rev++; }
