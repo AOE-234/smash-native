@@ -1347,7 +1347,7 @@ static void t_stranger(void) {
         GC *c = gc_connect(@"Xbox One", @"Xbox Wireless Controller"); other_a(c, 1); other_a(c, 0); looks(1); notice n = {.save = 1, .err = ENOSPC, .waits = 1}; uint64_t b; int32_t ax[4]; g_answers = 0; g_page_b = 0;
         S2 *early = [[S2 alloc] initPid:S2_PID_PRO]; pads_match_sync(); s2_advertise(early, NULL); OK(!g_sessions[early.identifier], "%s: while a controller plays, a new one is left alone", page[k]);
         if (k == QUESTION) { press(c.extendedGamepad.buttonHome, 1); gc_send(c); step(2100 * MS); press(c.extendedGamepad.buttonHome, 0); gc_send(c); OK(g_hq.phase == HQ_PROMPT, "(open)"); }
-        else if (k == NAME) { osk_up(10, 0); osk_insert(&g_osk, 'E'); osk_insert(&g_osk, 'l'); osk_insert(&g_osk, 'i'); }
+        else if (k == NAME) { osk_up(10, 0); osk_insert(&g_osk, 'A'); osk_insert(&g_osk, 'b'); osk_insert(&g_osk, 'c'); }
         else if (k == USER) { g_ui_answer = ^{ g_answers++; }; ui_take(UI_DIALOG, &b, ax); hd_open_users(&g_dlg, users, 2, 1, 1, b, ax); }
         else if (k == NOTICE) notice_up(&n);
         else if (k == HELP) { g_web_up = 1; dm_input_hold(1); }
